@@ -561,34 +561,35 @@ export class Effects {
     if (surface === 'metal') this.flashLight(_o.copy(p).addScaledVector(n, 0.1), 3, 0.04, { color: 0xffbb66, range: 2 });
   }
 
-  explosion(pos) {
+  explosion(pos, scale = 1) {
+    const S = scale;
     const { x, y, z } = pos;
     const hit = this.game.physics.raycast(_o.copy(pos).setY(y + 0.1), _down, 6, G.WORLD);
     const floor = hit ? hit.point.y + 0.01 : false;
     const grounded = hit && hit.normal.y > 0.5 && y - floor < 1.25;
 
     // A short, warm reflection on the environment and one bright core.
-    this.flashLight(_o.copy(pos).setY(y + 0.48), 210, 0.16, { color: 0xffa45c, range: 14 });
-    this.flashes.spawn({ x, y: y + 0.38, z, life: 0.095, size0: 2.4, size1: 4, color: [7, 5, 3] });
+    this.flashLight(_o.copy(pos).setY(y + 0.48 * S), 210 * S * S, 0.16 + 0.12 * (S - 1), { color: 0xffa45c, range: 14 * S });
+    this.flashes.spawn({ x, y: y + 0.38 * S, z, life: 0.095 + 0.08 * (S - 1), size0: 2.4 * S, size1: 4 * S, color: [7, 5, 3] });
 
     // Each hot lobe pulls a darker billow with it. Let the high ones drift up
     // through the low skirt, with the smaller flames cooling to amber first.
     const phase = rand(0, 2 * Math.PI);
-    for (let i = 0; i < 10; i++) {
+    for (let i = 0; i < Math.round(10 * S); i++) {
       const a = phase + i * 2.4, high = i % 3 === 0;
-      const speed = high ? rand(1, 3) : rand(4, 7);
+      const speed = (high ? rand(1, 3) : rand(4, 7)) * Math.sqrt(S);
       const vx = Math.cos(a) * speed, vz = Math.sin(a) * speed;
-      const vy = high ? rand(5, 8) : rand(1.1, 4);
+      const vy = (high ? rand(5, 8) : rand(1.1, 4)) * Math.sqrt(S);
       const spin = rand(-1.6, 1.6);
       this.fire.spawn({
-        x, y: y + 0.24, z, vx, vy, vz, drag: 4.6, rotV: spin,
-        life: high ? rand(0.35, 0.48) : rand(0.2, 0.34), fadeIn: rand(0.02, 0.18),
-        size0: 0.38, size1: high ? 1.9 : 1.55, alpha: 0.85, color: high ? [4, 1.55, 0.44] : [3, 0.86, 0.14],
+        x, y: y + 0.24 * S, z, vx, vy, vz, drag: 4.6 / S, rotV: spin,
+        life: (high ? rand(0.35, 0.48) : rand(0.2, 0.34)) * (0.7 + 0.3 * S), fadeIn: rand(0.02, 0.18),
+        size0: 0.38 * S, size1: (high ? 1.9 : 1.55) * S, alpha: 0.85, color: high ? [4, 1.55, 0.44] : [3, 0.86, 0.14],
       });
       this.smoke.spawn({
-        x, y: y + 0.26, z, vx: vx * 0.53, vy: vy * 0.56, vz: vz * 0.53, rotV: spin * 0.36,
-        life: high ? rand(2.9, 4.2) : rand(1.6, 2.8), fadeIn: 0.07, drag: 2, gravity: -0.48,
-        size0: 1.05, size1: high ? 4.3 : 3.1, alpha: 0.72, color: high ? [0.16, 0.15, 0.14] : [0.075, 0.066, 0.056],
+        x, y: y + 0.26 * S, z, vx: vx * 0.53, vy: vy * 0.56, vz: vz * 0.53, rotV: spin * 0.36,
+        life: (high ? rand(2.9, 4.2) : rand(1.6, 2.8)) * (0.8 + 0.25 * S), fadeIn: 0.07, drag: 2, gravity: -0.48,
+        size0: 1.05 * S, size1: (high ? 4.3 : 3.1) * S, alpha: 0.72, color: high ? [0.16, 0.15, 0.14] : [0.075, 0.066, 0.056],
       });
     }
 
@@ -596,19 +597,19 @@ export class Effects {
     // these and the scorch mark to a nearby upward-facing surface.
     if (grounded) {
       this.decals.scorch.add(hit.point, hit.normal);
-      for (let i = 0; i < 14; i++) {
+      for (let i = 0; i < Math.round(14 * S); i++) {
         const a = phase + (i + rand(-0.42, 0.42)) * Math.PI / 7;
-        const s = rand(4, 10);
+        const s = rand(4, 10) * Math.sqrt(S);
         this.dust.spawn({
           x, y: floor + 0.10, z, vx: Math.cos(a) * s, vy: rand(0.3, 1.3), vz: Math.sin(a) * s,
           life: rand(1.1, 2.1), drag: 2.7, rotV: rand(-1, 1), fadeIn: 0.045,
-          size0: 0.35, size1: rand(1.65, 2.5), alpha: 0.48, color: [0.38, 0.32, 0.26],
+          size0: 0.35 * S, size1: rand(1.65, 2.5) * S, alpha: 0.48, color: [0.38, 0.32, 0.26],
         });
       }
     }
 
     // Dark flecks fall back down while fine, bright streaks fade sooner.
-    for (let i = 0; i < 22; i++) {
+    for (let i = 0; i < Math.round(22 * S); i++) {
       const a = rand(0, 2 * Math.PI), s = rand(2, 7);
       this.debris.spawn({
         x, y: y + 0.18, z, vx: Math.cos(a) * s, vy: rand(1.3, 8.5), vz: Math.sin(a) * s,
@@ -616,7 +617,7 @@ export class Effects {
         gravity: 9.8, drag: 0.5, collide: floor,
       });
     }
-    for (let i = 0; i < 28; i++) {
+    for (let i = 0; i < Math.round(28 * S); i++) {
       const a = rand(0, 2 * Math.PI), s = rand(4, 15);
       this.sparks.spawn({
         x, y: y + 0.2, z, vx: Math.cos(a) * s, vy: rand(1, 12), vz: Math.sin(a) * s,

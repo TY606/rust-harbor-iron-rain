@@ -483,7 +483,7 @@ export class HUD {
     }
     if (this._grenades !== grenades) {
       this._grenades = grenades;
-      this.el.grenades.innerHTML = '<b class="ic frag"></b>'.repeat(grenades) + '<b class="ic frag spent"></b>'.repeat(Math.max(0, 2 - grenades));
+      this.el.grenades.innerHTML = '<b class="ic frag"></b>'.repeat(Math.max(0, grenades)) + '<b class="ic frag spent"></b>'.repeat(Math.max(0, 2 - grenades));
     }
     const prev = this._prevAmmo;
     if (prev === ammo && this._ammoCap === cap && this._prevWid === w.id) return;

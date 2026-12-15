@@ -62,7 +62,7 @@ const THROW_WIND = 4;
 // Wind-up stays low in the lower-left (natural hold while cooking, fist
 // below the sight line); only the release arc rises through the throw.
 const THROW_PATH = [
-  [-0.30815,-0.5913,-0.46065],[-0.39,-0.52,-0.41],[-0.4,-0.42,-0.33],[-0.32,-0.3,-0.27],[-0.21,-0.19,-0.26],
+  [-0.26,-0.36,-0.4],[-0.3,-0.29,-0.38],[-0.28,-0.22,-0.36],[-0.21,-0.16,-0.35],[-0.175,-0.135,-0.36],
   [-0.2,-0.14,-0.34],[-0.14,-0.08,-0.43],[-0.11,-0.16,-0.45],[-0.12,-0.24,-0.42],[-0.15,-0.3,-0.36],
 ].map(V);
 const THROW_TURN = new THREE.Quaternion().setFromEuler(new THREE.Euler(0.35, 0.2, 0.2));
@@ -2038,48 +2038,42 @@ export class ViewModel {
     if (!showNade) return;
     if (!this.nade) {
       const g = new THREE.Group();
-      const body = new THREE.Mesh(new THREE.SphereGeometry(0.036, 14, 10), M('od'));
-      body.scale.set(1, 1.25, 1);
-      // Fuse head on top, safety lever (spoon) lying along the body under
-      // the fingers, pull ring at the side — held, not balanced upright.
-      const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.022, 10), M('steel'));
-      fuse.position.y = 0.052;
-      const spoon = new THREE.Mesh(new THREE.BoxGeometry(0.007, 0.075, 0.014), M('steel'));
-      spoon.position.set(0.03, 0.012, 0.004);
-      spoon.rotation.z = 0.1;
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.014, 0.0022, 6, 16), M('steel'));
-      ring.position.set(-0.02, 0.055, 0.01);
-      ring.rotation.set(0.4, 0.6, 0);
+      // Pineapple frag: segmented cast-iron body the fist wraps around.
+      const body = new THREE.Group();
+      const iron = new THREE.MeshStandardMaterial({ color: 0x4a5240, roughness: 0.62, metalness: 0.55 });
+      const core = new THREE.Mesh(new THREE.SphereGeometry(0.034, 18, 14), iron);
+      core.scale.set(1, 1.28, 1); body.add(core);
+      for (let r = 0; r < 4; r++) {
+        const y = -0.032 + r * 0.021, rad = 0.034 * Math.sqrt(Math.max(0.25, 1 - (y / 0.045) ** 2));
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(rad, 0.0035, 6, 22), iron);
+        rib.rotation.x = Math.PI / 2; rib.position.y = y; body.add(rib);
+      }
+      for (let c = 0; c < 8; c++) {
+        const a = c / 8 * Math.PI * 2;
+        const rib = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.003, 6, 24, Math.PI), iron);
+        rib.rotation.set(0, a, 0); rib.scale.set(0.86, 1.1, 1); body.add(rib);
+      }
+      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.016, 0.022, 0.02, 12), iron);
+      neck.position.y = 0.048; body.add(neck);
+      const fuse = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.013, 0.026, 10), M('steel'));
+      fuse.position.y = 0.068;
+      // Safety lever pressed along the body under the fingers + pull ring.
+      const spoon = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.085, 0.016), M('steel'));
+      spoon.position.set(0.032, 0.02, 0.002);
+      spoon.rotation.z = 0.12;
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(0.016, 0.0024, 6, 18), M('steel'));
+      ring.position.set(-0.024, 0.07, 0.012);
+      ring.rotation.set(0.5, 0.7, 0);
       g.add(body, fuse, spoon, ring); g.traverse((o) => { o.frustumCulled = false; });
       // Tilted in the fist: top leaning forward/inward like a real grip.
-      g.rotation.set(0.42, -0.15, -0.38);
-      this.nade = g; this.viewCam.add(g);
-      // High-material CC0 asset: Poly Haven "Stick Grenade" (1K PBR maps)
-      // replaces the procedural frag once loaded; smoke/flash keep the
-      // procedural body tinted per type. Fallback stays if load fails.
-      new GLTFLoader().load('./assets/models/fp/grenade/stick_grenade_1k.gltf', (gl) => {
-        const model = gl.scene;
-        model.traverse((o) => { o.frustumCulled = false; });
-        // Source ~0.38 m tall along Y (head up, stick down); scale to a
-        // hand-sized ~0.19 m and centre the grip in the fist.
-        model.scale.setScalar(0.62);
-        model.position.y = -0.03;
-        const wrap = new THREE.Group();
-        wrap.add(model);
-        wrap.rotation.set(0.55, -0.2, -0.45); // natural tilted grip
-        wrap.visible = false;
-        g.add(wrap);
-        this.nadeReal = wrap;
-        this.nadeProc = [body, fuse, spoon, ring];
-      }, undefined, (e) => console.warn('grenade asset failed, keeping procedural', e));
+      g.rotation.set(0.3, -0.2, -0.3); g.scale.setScalar(0.8); // tilted into the fist, fuse up-forward
+      this.nade = g; this.nadeIron = iron; this.viewCam.add(g);
     }
     this.nade.visible = true;
     this.nade.position.copy(vp).add(_v.set(0, 0.015, 0)); // in the fist, where the grip would be
-    if (this.nadeReal) {
-      const frag = (this.game.throwType || 'frag') === 'frag';
-      this.nadeReal.visible = frag;
-      for (const p of this.nadeProc) p.visible = !frag;
-    }
+    // Tint per type: frag olive iron, smoke grey, flash pale.
+    const tint = { frag: 0x4a5240, smoke: 0x8a8f94, flash: 0xd8d2c4 }[this.game.throwType || 'frag'];
+    if (this.nadeIron) this.nadeIron.color.set(tint);
   }
 
   /** Root-local delta → static-arms LeftArm local delta (arms carry a Y-flip and presentation scale). */

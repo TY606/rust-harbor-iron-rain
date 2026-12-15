@@ -779,13 +779,13 @@ export class Game {
     }
   }
 
-  explode(pos, owner, type = 'frag') {
+  explode(pos, owner, type = 'frag', scale = 1) {
     if (type === 'smoke') return this._smokeBurst(pos, owner);
     if (type === 'flash') return this._flashBurst(pos, owner);
-    this.effects.explosion(pos);
+    this.effects.explosion(pos, scale);
     this.audio.explosion(pos);
     const pd = pos.distanceTo(this.player.position);
-    const near = clamp(1 - pd / 25, 0, 1);
+    const near = clamp(1 - pd / (25 * scale), 0, 1);
     this.fpcam.addTrauma(near * 0.9);
     this.fpcam.dip.impulse(-near * 2.5);
     if (this.player.alive) {
@@ -796,9 +796,9 @@ export class Game {
       if (!a.alive) continue;
       const c = a.center;
       const d = c.distanceTo(pos);
-      if (d > 8) continue;
+      if (d > 8 * scale) continue;
       if (!this.physics.lineOfSight(pos.clone().setY(pos.y + 0.3), c)) continue;
-      const dmg = d < 3.5 ? 150 : 150 * (1 - (d - 3.5) / 4.5);
+      const dmg = d < 3.5 * scale ? 150 : 150 * (1 - (d - 3.5 * scale) / (4.5 * scale));
       if (this.mode.teams && owner && a !== owner && a.team === owner.team) continue;
       this.onActorHit(a, Math.round(dmg), owner, { type: 'grenade', point: c, origin: pos.clone(), dir: c.clone().sub(pos).normalize(), weapon: null, distance: owner ? owner.position.distanceTo(a.position) : 0 });
     }

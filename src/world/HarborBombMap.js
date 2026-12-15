@@ -117,15 +117,15 @@ export function buildHarborBombMap(level) {
 
   // ---------------------------------------------------------- skybridge over mid
   {
-    const top = 4.4, z0 = -11, z1 = 11, w = 3.4;
+    const top = 5.2, z0 = -11, z1 = 11, w = 3.4;
     box('grating', 0, top - 0.09, 0, w, 0.18, z1 - z0, { uv: 1.4 });
     for (const s of [-1, 1]) {
       box('rackBeam', s * (w / 2 - 0.05), top - 0.32, 0, 0.14, 0.3, z1 - z0, trim);
       rail(s * (w / 2 - 0.08), top, 0, 0.08, z1 - z0);
     }
     for (const z of [-6, 6]) { pillar(-1.3, z, top - 0.18); pillar(1.3, z, top - 0.18); }
-    level.stairs('steel', 0, -17, 0, 2.8, top, 6, 0, { open: true, tread: 'grating', rail: true, name: 'Skybridge north stairs' });
-    level.stairs('steel', 0, 17, Math.PI, 2.8, top, 6, 0, { open: true, tread: 'grating', rail: true, name: 'Skybridge south stairs' });
+    level.stairs('steel', 0, -18, 0, 2.8, top, 7, 0, { open: true, tread: 'grating', rail: true, name: 'Skybridge north stairs' });
+    level.stairs('steel', 0, 18, Math.PI, 2.8, top, 7, 0, { open: true, tread: 'grating', rail: true, name: 'Skybridge south stairs' });
     // Landing pads at both stair feet (connector yards).
     box('concrete', 0, 0.06, -15.5, 6, 0.12, 3, { uv: 2, collide: false, map: false });
     box('concrete', 0, 0.06, 15.5, 6, 0.12, 3, { uv: 2, collide: false, map: false });
@@ -134,12 +134,12 @@ export function buildHarborBombMap(level) {
 
   // ---------------------------------------------------------- A catwalk (elevated short)
   {
-    const top = 2.6;
+    const top = 3.4;
     box('grating', 13, top - 0.09, -15, 22, 0.18, 2.6, { uv: 1.4 }); // x[2,24] z[-16.3,-13.7]
     rail(13, top, -13.85, 22, 0.08);
     for (const x of [4, 10, 16, 22]) { pillar(x, -15.9, top - 0.18); pillar(x, -14.1, top - 0.18); }
-    level.stairs('steel', -2.6, -15, Math.PI / 2, 2.4, top, 4.6, 0, { open: true, tread: 'grating', rail: true, name: 'Catwalk west stairs' });
-    level.stairs('steel', 27.9, -15, -Math.PI / 2, 2.4, top, 3.9, 0, { open: true, tread: 'grating', rail: true, name: 'Catwalk east stairs' });
+    level.stairs('steel', -3.6, -15, Math.PI / 2, 2.4, top, 5.6, 0, { open: true, tread: 'grating', rail: true, name: 'Catwalk west stairs' });
+    level.stairs('steel', 28.9, -15, -Math.PI / 2, 2.4, top, 4.9, 0, { open: true, tread: 'grating', rail: true, name: 'Catwalk east stairs' });
     sandbags(20, -14.2, 2.6);
     box('sandbag', 20, top + 0.45, -14.2, 2.6, 0.9, 0.7, { uv: 1.2 });
     level.patrolPoints.push(V(8, top, -15), V(18, top, -15));
@@ -147,38 +147,38 @@ export function buildHarborBombMap(level) {
 
   // ---------------------------------------------------------- sniper nest (mid-east)
   {
-    const top = 3.2;
+    const top = 4.0;
     box('concrete', 24, top - 0.15, -8.5, 6, 0.3, 5, { uv: 2 });       // x[21,27] z[-11,-6]
     for (const [x, z] of [[21.6, -10.4], [26.4, -10.4], [21.6, -6.6], [26.4, -6.6]]) pillar(x, z, top - 0.3);
     box('sandbag', 21.5, top + 0.45, -8.5, 0.7, 0.9, 4.4, { uv: 1.2 }); // west parapet toward mid doors
     rail(24, top, -10.85, 6, 0.08);
-    level.stairs('steel', 24, -0.5, Math.PI, 2.4, top, 5.5, 0, { open: true, tread: 'grating', rail: true, name: 'Sniper nest stairs' });
+    level.stairs('steel', 24, 0.5, Math.PI, 2.4, top, 6.5, 0, { open: true, tread: 'grating', rail: true, name: 'Sniper nest stairs' });
     level.patrolPoints.push(V(24, top, -8.5));
   }
 
   // ---------------------------------------------------------- A site: container yard + dock
   {
     // Raised dock platform (east strip) + wide ramp stairs from the yard.
-    box('concrete', 40.5, 0.6, -27.5, 7, 1.2, 21, { uv: 2.5 });        // x[37,44] z[-38,-17]
+    box('concrete', 40.5, 1.0, -27.5, 7, 2.0, 21, { uv: 2.5 });        // x[37,44] z[-38,-17]
     box('concreteDirty', 40.5, 0.15, -27.5, 7.2, 0.3, 21.2, trim);
-    level.stairs('concrete', 33.5, -28, Math.PI / 2, 6, 1.2, 3.5, 0, { name: 'A dock ramp' });
+    level.stairs('concrete', 32.5, -28, Math.PI / 2, 6, 2.0, 4.5, 0, { name: 'A dock ramp' });
     // Container stacks: cover lanes + plant-site dressing (plant at 35,-28).
     level.container(29, -34, 0, 'containerRed');
     level.container(29, -34, 0, 'containerTan', 2.59);
     level.container(30, -21, Math.PI / 2, 'containerBlue');
-    level.container(40.5, -35, Math.PI / 2, 'containerGreen', 1.2);
-    level.container(40.5, -20.5, 0, 'containerWhite', 1.2);
+    level.container(40.5, -35, Math.PI / 2, 'containerGreen', 2.0);
+    level.container(40.5, -20.5, 0, 'containerWhite', 2.0);
     level.container(26.5, -27, Math.PI / 2, 'containerTan');
     crateStack(33, -24, 3); crateStack(31, -31.5, 2);
     sandbags(36.5, -22, 3, Math.PI / 2);
-    box('sandbag', 42.5, 1.65, -28, 0.7, 0.9, 5, { uv: 1.2 });          // dock parapet at CT gate
+    box('sandbag', 42.5, 2.45, -28, 0.7, 0.9, 5, { uv: 1.2 });          // dock parapet at CT gate
     // Gantry crane silhouette over A (visual, legs collide).
     for (const x of [27, 43]) box('steel', x, 6, -27.5, 0.6, 12, 0.6, { uv: 1.5 });
     box('rackBeam', 35, 12.2, -27.5, 17, 0.7, 0.8, { uv: 1.5, nav: false, collide: false, map: false });
     box('steel', 35, 10.6, -27.5, 0.08, 2.6, 0.08, trim);
     box('metalDark', 35, 9.1, -27.5, 2.2, 0.5, 1.2, { nav: false, collide: false, map: false });
-    level.stairs('concrete', 47.5, -28, -Math.PI / 2, 4, 1.2, 3.5, 0, { name: 'A CT dock stairs' });
-    level.patrolPoints.push(V(35, 0, -28), V(40.5, 1.2, -28), V(29, 0, -24), V(33, 0, -34));
+    level.stairs('concrete', 48.5, -28, -Math.PI / 2, 4, 2.0, 4.5, 0, { name: 'A CT dock stairs' });
+    level.patrolPoints.push(V(35, 0, -28), V(40.5, 2.0, -28), V(29, 0, -24), V(33, 0, -34));
   }
 
   // ---------------------------------------------------------- A long
@@ -238,11 +238,11 @@ export function buildHarborBombMap(level) {
     box('corrugated', 36, H + 0.12, 28, 16.6, 0.24, 20.6, { uv: 3, nav: false });
     for (const z of [21, 25, 29, 33, 37]) box('steel', 36, H - 0.35, z, 16, 0.3, 0.18, { nav: false, collide: false, map: false });
     // Mezzanine along the north side (3.0 m) + stairs at the east end.
-    box('grating', 36, 2.91, 20.5, 16, 0.18, 5, { uv: 1.4 });          // x[28,44] z[18,23]
-    rail(36, 3.0, 22.85, 16, 0.08);
-    for (const x of [29, 33, 37, 41]) pillar(x, 22.6, 2.82);
-    level.stairs('steel', 42.5, 29.5, Math.PI, 2.4, 3.0, 6.5, 0, { open: true, tread: 'grating', rail: true, name: 'B mezzanine stairs' });
-    box('sandbag', 30, 3.45, 22.4, 3.4, 0.9, 0.7, { uv: 1.2 });
+    box('grating', 36, 3.51, 20.5, 16, 0.18, 5, { uv: 1.4 });          // x[28,44] z[18,23]
+    rail(36, 3.6, 22.85, 16, 0.08);
+    for (const x of [29, 33, 37, 41]) pillar(x, 22.6, 3.42);
+    level.stairs('steel', 42.5, 30.5, Math.PI, 2.4, 3.6, 7.5, 0, { open: true, tread: 'grating', rail: true, name: 'B mezzanine stairs' });
+    box('sandbag', 30, 4.05, 22.4, 3.4, 0.9, 0.7, { uv: 1.2 });
     // Interior racks / crates (plant at 36,28).
     for (const [x, z] of [[31, 25], [31, 33], [41, 33]]) {
       box('rackBeam', x, 1.1, z, 4.4, 0.18, 1.1, { uv: 1.2 });
@@ -253,12 +253,33 @@ export function buildHarborBombMap(level) {
     }
     crateStack(36, 35.5, 3); crateStack(33, 28.5, 2);
     level.container(37, 24.8, 0, 'containerBlue');
-    level.patrolPoints.push(V(36, 0, 28), V(36, 3, 20.5), V(31, 0, 28), V(41, 0, 31));
+    level.patrolPoints.push(V(36, 0, 28), V(36, 3.6, 20.5), V(31, 0, 28), V(41, 0, 31));
   }
+
+  // ---------------------------------------------------------- terraced platforms (visible height)
+  // Stepped terraces in both connector yards: 0.9 m and 1.8 m tiers with
+  // stairs, yellow edge stripes — height you can see and fight from.
+  for (const sgn of [-1, 1]) {
+    const cz = 13 * sgn;
+    box('concrete', 9, 0.45, cz, 8, 0.9, 6, { uv: 2 });            // tier 1 x[5,13]
+    box('concrete', 11, 0.9, cz, 4, 1.8, 6, { uv: 2 });           // tier 2 x[9,13]
+    box('paint', 5.1, 0.92, cz, 0.25, 0.04, 6, trim);
+    box('paint', 9.1, 1.82, cz, 0.25, 0.04, 6, trim);
+    level.stairs('concrete', 2.5, cz, Math.PI / 2, 3, 0.9, 2.5, 0, { name: 'Terrace stairs' });
+    level.stairs('concrete', 6.5, cz, Math.PI / 2, 3, 0.9, 2.5, 0.9, { name: 'Terrace upper stairs' });
+    sandbags(12.4, cz, 4, Math.PI / 2);
+    box('sandbag', 12.4, 2.25, cz, 0.7, 0.9, 4, { uv: 1.2 });
+    level.patrolPoints.push(V(11, 1.8, cz), V(7, 0.9, cz));
+  }
+  // Yellow edges on skybridge / catwalk / dock so elevation reads instantly.
+  box('paint', -1.65, 5.22, 0, 0.18, 0.04, 22, trim);
+  box('paint', 1.65, 5.22, 0, 0.18, 0.04, 22, trim);
+  box('paint', 13, 3.42, -13.8, 22, 0.04, 0.18, trim);
+  box('paint', 37.1, 2.02, -27.5, 0.25, 0.04, 21, trim);
 
   // ---------------------------------------------------------- yards / connectors cover
   crateStack(-20, -17, 2); crateStack(-20, 17, 2);          // west connectors
-  crateStack(8, -13, 3); crateStack(8, 13, 3);              // connector yards
+  crateStack(16, -13, 3); crateStack(16, 13, 3);              // connector yards
   level.container(-5.5, -12.5, 0, 'containerWhite');          // catwalk yard cover (under B2 face)
   level.container(-5.5, 12.5, 0, 'containerGreen');
   sandbags(22, 14, 3.4); sandbags(22, -14, 3.4);
