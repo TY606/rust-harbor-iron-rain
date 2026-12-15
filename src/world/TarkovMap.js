@@ -96,7 +96,7 @@ const needleTex = () => canvasTex(256, (g, s) => {
 // autumn broadleaf alpha texture
 const leafTex = () => canvasTex(256, (g, s) => {
   g.clearRect(0, 0, s, s);
-  const cols = ['#6b5426', '#7d5f28', '#5c4a22', '#8a6a30', '#74552a', '#4f4426', '#96682e'];
+  const cols = ['#9a7a3c', '#b08a42', '#8a6c34', '#c09a4e', '#a3803e', '#7d6c36', '#c89c52'];
   for (let i = 0; i < 2600; i++) {
     g.fillStyle = cols[(rnd() * cols.length) | 0];
     g.globalAlpha = 0.8 + rnd() * 0.2;
@@ -108,7 +108,7 @@ const leafTex = () => canvasTex(256, (g, s) => {
 // grass tuft alpha (cross planes near zones)
 const grassTex = () => canvasTex(128, (g, s) => {
   g.clearRect(0, 0, s, s);
-  const cols = ['#4a5530', '#5c6638', '#3c4628', '#6d7040', '#7a7444'];
+  const cols = ['#6d7a44', '#7d8a4e', '#5c6c3c', '#8d9058', '#9a945e'];
   for (let i = 0; i < 240; i++) {
     const x = s * 0.5 + (rnd() - .5) * s * 0.85, h = s * (0.45 + rnd() * 0.55);
     g.strokeStyle = cols[(rnd() * cols.length) | 0]; g.lineWidth = 1.6 + rnd();
@@ -125,7 +125,7 @@ const macroTex = () => canvasTex(512, (g, s) => {
   for (let y = 0; y < s; y++) for (let x = 0; x < s; x++) {
     const n = fbm(x * 0.012, y * 0.012, 4), m = fbm(x * 0.03 + 40, y * 0.03, 3);
     const i = (y * s + x) * 4;
-    img.data[i] = 205 + n * 70; img.data[i + 1] = 200 + m * 55; img.data[i + 2] = 185 + n * 45;
+    img.data[i] = 212 + n * 48; img.data[i + 1] = 214 + m * 42; img.data[i + 2] = 208 + n * 40;
     img.data[i + 3] = 255;
   }
   g.putImageData(img, 0, 0);
@@ -139,22 +139,22 @@ function terrain() {
   const pos = geo.attributes.position;
   const splat = new Float32Array(pos.count * 4); // grass, dirt, rock, mud
   const tint = new Float32Array(pos.count * 3);
-  const cAutumn = new THREE.Color(0xb08a58), cPale = new THREE.Color(0xffffff), tmp = new THREE.Color();
+  const cAutumn = new THREE.Color(0xc2aa7e), cPale = new THREE.Color(0xffffff), tmp = new THREE.Color();
   for (let i = 0; i < pos.count; i++) {
     const x = pos.getX(i), z = pos.getZ(i), h = heightAt(x, z);
     pos.setY(i, h);
     const slope = Math.abs(heightAt(x + 7, z) - h) + Math.abs(heightAt(x, z + 7) - h);
     const n = fbm(x * 0.008 + 9, z * 0.008, 3);
     const forest = fbm(x * 0.0035 + 31, z * 0.0035, 3); // forest-floor patches
-    let grass = 0.85, dirt = 0.15 + Math.max(0, n - .55) * 1.6, rock = 0, mud = 0;
-    dirt += Math.max(0, forest - .52) * 2.2;              // leaf-litter under trees
+    let grass = 1.0, dirt = 0.05 + Math.max(0, n - .62) * 1.3, rock = 0, mud = 0;
+    dirt += Math.max(0, forest - .58) * 1.1;              // leaf-litter under trees
     if (h < 2.2) { mud = THREE.MathUtils.clamp((2.2 - h) / 4, 0, 1); grass *= 1 - mud; }
-    rock = THREE.MathUtils.clamp((slope - 2.6) / 4.5, 0, 1);
+    rock = THREE.MathUtils.clamp((slope - 4.4) / 5.5, 0, 1);
     if (h > 95) rock = Math.max(rock, THREE.MathUtils.clamp((h - 95) / 45, 0, .9));
     grass *= 1 - rock; dirt *= 1 - rock;
     const sum = grass + dirt + rock + mud || 1;
     splat.set([grass / sum, dirt / sum, rock / sum, mud / sum], i * 4);
-    tmp.copy(cPale).lerp(cAutumn, Math.max(0, fbm(x * 0.0022 + 77, z * 0.0022, 3) - .56) * 1.5);
+    tmp.copy(cPale).lerp(cAutumn, Math.max(0, fbm(x * 0.0022 + 77, z * 0.0022, 3) - .60) * 0.85);
     tint.set([tmp.r, tmp.g, tmp.b], i * 3);
   }
   geo.setAttribute('aSplat', new THREE.BufferAttribute(splat, 4));
@@ -187,11 +187,11 @@ function terrain() {
                + texture2D(t, vWPos.xy * scale).rgb * bw.z;
         }`)
       .replace('#include <map_fragment>', `
-        vec3 ground = tri(tGrass, 0.085) * vSplat.x
-                    + tri(tDirt, 0.11) * vSplat.y
-                    + tri(tRock, 0.045) * vec3(0.72, 0.70, 0.68) * vSplat.z
-                    + tri(tMud, 0.09) * vec3(0.62, 0.60, 0.52) * vSplat.w;
-        ground *= texture2D(tMacro, vWPos.xz / ${MAP_SIZE}.0 + 0.5).rgb * 1.55;
+        vec3 ground = tri(tGrass, 0.085) * vec3(0.72, 0.95, 0.66) * vSplat.x
+                    + tri(tDirt, 0.11) * vec3(0.70, 0.73, 0.68) * vSplat.y
+                    + tri(tRock, 0.045) * vec3(0.50, 0.53, 0.54) * vSplat.z
+                    + tri(tMud, 0.09) * vec3(0.58, 0.60, 0.54) * vSplat.w;
+        ground *= texture2D(tMacro, vWPos.xz / ${MAP_SIZE}.0 + 0.5).rgb * 1.38;
         diffuseColor.rgb *= ground * vTint;`);
   };
   const m = new THREE.Mesh(geo, mat);
@@ -224,7 +224,7 @@ function road(points, width = 11) {
   shoulder.map.repeat.set(1, 1);
   group.add(strip(width + 7, 0.22, shoulder, 90));
   const asphalt = new THREE.MeshStandardMaterial({
-    map: ph('road_damaged'), normalMap: ph('road_damaged', 'nor_gl'), roughness: .94,
+    map: acg('Asphalt031'), normalMap: acg('Asphalt031', 'NormalGL'), color: 0x8f8c86, roughness: .94,
   });
   asphalt.normalScale.set(0.6, 0.6);
   group.add(strip(width, 0.38, asphalt, 70));
@@ -242,21 +242,23 @@ function scaleBoxUV(geo, w, h, d, s) {
   return geo;
 }
 const std = (opts) => new THREE.MeshStandardMaterial({ roughness: .95, metalness: 0, ...opts });
-function building(w, h, d, wallMat, roofMat, uvScale = 16) {
+function building(w, h, d, wallMat, roofMat, uvScale = 16, opts = {}) {
   const g = new THREE.Group();
   const body = new THREE.Mesh(scaleBoxUV(new THREE.BoxGeometry(w, h, d), w, h, d, uvScale),
     [wallMat, wallMat, roofMat, roofMat, wallMat, wallMat]);
   body.position.y = h / 2; body.castShadow = body.receiveShadow = true; g.add(body);
-  const lip = new THREE.Mesh(new THREE.BoxGeometry(w + 0.9, 0.7, d + 0.9), roofMat);
-  lip.position.y = h + 0.3; lip.castShadow = true; g.add(lip);
+  if (!opts.bare) {
+    const lip = new THREE.Mesh(new THREE.BoxGeometry(w + 0.9, 0.7, d + 0.9), roofMat);
+    lip.position.y = h + 0.3; lip.castShadow = true; g.add(lip);
+  }
   // rooftop clutter: vent boxes + antenna
   const ventMat = std({ color: 0x5c5e5c, roughness: .9 });
-  for (let i = 0; i < 3; i++) {
+  for (let i = 0; i < (opts.bare ? 0 : 3); i++) {
     const v = new THREE.Mesh(new THREE.BoxGeometry(1.6 + rnd() * 2.4, 1 + rnd(), 1.6 + rnd() * 2), ventMat);
     v.position.set((rnd() - .5) * w * .7, h + 1.1, (rnd() - .5) * d * .7);
     v.castShadow = true; g.add(v);
   }
-  if (rnd() > .45) {
+  if (!opts.bare && rnd() > .45) {
     const mast = new THREE.Mesh(new THREE.CylinderGeometry(.06, .09, 7, 5), ventMat);
     mast.position.set((rnd() - .5) * w * .6, h + 3.8, (rnd() - .5) * d * .6); g.add(mast);
     const bar = new THREE.Mesh(new THREE.BoxGeometry(2.2, .08, .08), ventMat);
@@ -273,13 +275,17 @@ function prismRoof(w, h, d, mat) {
     -hw, 0, hd, -hw, 0, -hd, 0, h, -hd, -hw, 0, hd, 0, h, -hd, 0, h, hd, // left slope
     hw, 0, -hd, hw, 0, hd, 0, h, hd, hw, 0, -hd, 0, h, hd, 0, h, -hd,   // right slope
   ]);
+  for (let t = 0; t < verts.length; t += 9) { // flip winding: outward normals
+    for (let k = 0; k < 3; k++) { const tmp = verts[t + 3 + k]; verts[t + 3 + k] = verts[t + 6 + k]; verts[t + 6 + k] = tmp; }
+  }
   const uv = new Float32Array(verts.length / 3 * 2);
   for (let i = 0; i < verts.length / 3; i++) { uv[i * 2] = verts[i * 3] / 7; uv[i * 2 + 1] = verts[i * 3 + 2] / 7; }
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.BufferAttribute(verts, 3));
   geo.setAttribute('uv', new THREE.BufferAttribute(uv, 2));
   geo.computeVertexNormals();
-  const m = new THREE.Mesh(geo, mat); m.castShadow = m.receiveShadow = true;
+  const dm = mat.clone(); dm.side = THREE.DoubleSide;
+  const m = new THREE.Mesh(geo, dm); m.castShadow = m.receiveShadow = true;
   return m;
 }
 
@@ -408,14 +414,14 @@ export function buildTarkovMap(base = './assets/') {
   // village: plaster/brick houses, tile prism roofs, chimneys, fences
   for (let i = 0; i < 26; i++) {
     const w = 11 + rnd() * 8, d = 9 + rnd() * 7, h = 5 + rnd() * 3.5;
-    const house = building(w, h, d, tinted([plaster, plaster2, brick][i % 3], [0xd8ccb8, 0xcabfa8, 0xe0d8c8][i % 3]), roofTiles, 9);
-    const pr = prismRoof(w + 1.6, 3.6 + rnd() * 1.6, d + 1.6, tinted(roofTiles, [0x8a8078, 0x77685c, 0x94887c][i % 3]));
-    pr.position.y = h + 0.55; house.add(pr);
+    const house = building(w, h, d, tinted([plaster, plaster2, brick][i % 3], [0xd8ccb8, 0xcabfa8, 0xe0d8c8][i % 3]), roofTiles, 9, { bare: true });
+    const pr = prismRoof(w + 1.6, 3.6 + rnd() * 1.6, d + 1.6, tinted(roofTiles, [0xe6ded2, 0xd8c8b8, 0xeee8de][i % 3]));
+    pr.position.y = h - 0.05; house.add(pr);
     const chim = new THREE.Mesh(new THREE.BoxGeometry(1, 2.6, 1), brick);
     chim.position.set(w * .28, h + 3.4, 0); chim.castShadow = true; house.add(chim);
     place(house, -380 + (rnd() - .5) * 230, 280 + (rnd() - .5) * 220, rnd() * Math.PI);
     if (rnd() > .4) { // plank fence run
-      const fence = new THREE.Mesh(scaleBoxUV(new THREE.BoxGeometry(16 + rnd() * 14, 1.7, .18), 20, 1.7, 1, 5), planks);
+      const fence = new THREE.Mesh(scaleBoxUV(new THREE.BoxGeometry(16 + rnd() * 14, 1.7, .18), 20, 1.7, 1, 5), tinted(planks, 0xe8dcc4));
       fence.castShadow = fence.receiveShadow = true;
       const fx = house.position.x + (rnd() - .5) * 26, fz = house.position.z + (rnd() - .5) * 26;
       fence.position.set(fx, heightAt(fx, fz) + .85, fz); fence.rotation.y = rnd() * Math.PI;
@@ -571,13 +577,13 @@ export function buildTarkovMap(base = './assets/') {
 
   // puddles in zones / on roads
   const puddles = new THREE.InstancedMesh(new THREE.CircleGeometry(1, 18),
-    std({ color: 0x39444a, roughness: .05, metalness: .65 }), 150);
+    std({ color: 0x707c82, roughness: .05, metalness: .65, transparent: true, opacity: .88 }), 150);
   for (let i = 0; i < 150; i++) {
     const z = ZONES[(rnd() * ZONES.length) | 0];
     const x = z.x + (rnd() - .5) * z.r * 1.9, zz = z.z + (rnd() - .5) * z.r * 1.9;
     dummy.position.set(x, heightAt(x, zz) + .42, zz);
     dummy.rotation.set(-Math.PI / 2, 0, rnd() * 3);
-    dummy.scale.set(2 + rnd() * 6, 1.4 + rnd() * 3.4, 1);
+    dummy.scale.set(1.4 + rnd() * 3.6, 1 + rnd() * 2.2, 1);
     dummy.updateMatrix(); puddles.setMatrixAt(i, dummy.matrix);
   }
   puddles.receiveShadow = true; root.add(puddles);
@@ -588,7 +594,7 @@ export function buildTarkovMap(base = './assets/') {
   const trunk = new THREE.InstancedMesh(new THREE.CylinderGeometry(.22, .42, 7.5, 7), barkMat, TREES);
   const pineMat = std({ map: needleTex(), alphaTest: .38, side: THREE.DoubleSide, roughness: 1 });
   const pines = new THREE.InstancedMesh(pineCanopyGeo(), pineMat, TREES);
-  const leafMat = std({ map: leafTex(), alphaTest: .42, side: THREE.DoubleSide, roughness: 1 });
+  const leafMat = std({ map: leafTex(), alphaTest: .3, side: THREE.DoubleSide, roughness: 1 });
   const broad = new THREE.InstancedMesh(broadleafGeo(), leafMat, 1500);
   let ti = 0, bdi = 0, guard = 0;
   while (ti + bdi < TREES && guard++ < TREES * 7) {
@@ -603,9 +609,9 @@ export function buildTarkovMap(base = './assets/') {
     dummy.position.set(x, h + 3.4 * s, z); dummy.updateMatrix();
     trunk.setMatrixAt(ti + bdi, dummy.matrix);
     dummy.position.y = h - .3; dummy.updateMatrix();
-    if (rnd() > .78 && bdi < 1500) { // autumn broadleaf minority
+    if (rnd() > .88 && bdi < 1500) { // autumn broadleaf minority
       broad.setMatrixAt(bdi, dummy.matrix);
-      broad.setColorAt(bdi, col.setHSL(.08 + rnd() * .05, .42, .3 + rnd() * .16));
+      broad.setColorAt(bdi, col.setHSL(.08 + rnd() * .05, .34, .72 + rnd() * .2));
       bdi++;
     } else if (ti < TREES) {
       pines.setMatrixAt(ti, dummy.matrix);
@@ -632,7 +638,7 @@ export function buildTarkovMap(base = './assets/') {
     dummy.rotation.set(0, rnd() * 3, 0);
     dummy.scale.setScalar(.7 + rnd() * 1.5);
     dummy.updateMatrix(); bushes.setMatrixAt(bui, dummy.matrix);
-    bushes.setColorAt(bui, col.setHSL(rnd() > .6 ? .09 : .26, .36, .26 + rnd() * .16));
+    bushes.setColorAt(bui, col.setHSL(rnd() > .6 ? .09 : .26, .32, .66 + rnd() * .2));
     bui++;
   }
   bushes.count = bui; bushes.castShadow = true; root.add(bushes);
@@ -640,12 +646,12 @@ export function buildTarkovMap(base = './assets/') {
 
   // grass tufts concentrated near zones and road verges
   const tuftGeo = mergeGeometries([0, Math.PI / 2].map(a => {
-    const p = new THREE.PlaneGeometry(2.6, 1.5);
-    p.translate(0, .72, 0); p.rotateY(a);
+    const p = new THREE.PlaneGeometry(1.9, 1.05);
+    p.translate(0, .5, 0); p.rotateY(a);
     return p;
   }));
   const tufts = new THREE.InstancedMesh(tuftGeo,
-    std({ map: grassTex(), alphaTest: .32, side: THREE.DoubleSide, roughness: 1 }), 9000);
+    std({ map: grassTex(), alphaTest: .42, side: THREE.DoubleSide, roughness: 1 }), 9000);
   let gi = 0; guard = 0;
   while (gi < 9000 && guard++ < 90000) {
     let x, z;
@@ -659,7 +665,7 @@ export function buildTarkovMap(base = './assets/') {
     dummy.rotation.set(0, rnd() * Math.PI, 0);
     dummy.scale.setScalar(.8 + rnd() * 1.3);
     dummy.updateMatrix(); tufts.setMatrixAt(gi, dummy.matrix);
-    tufts.setColorAt(gi, col.setHSL(.19 + rnd() * .07, .34, .3 + rnd() * .2));
+    tufts.setColorAt(gi, col.setHSL(.19 + rnd() * .07, .32, .55 + rnd() * .22));
     gi++;
   }
   tufts.count = gi; root.add(tufts);

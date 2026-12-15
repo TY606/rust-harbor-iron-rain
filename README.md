@@ -126,6 +126,9 @@ rig, the legacy arms still load at boot):
   OfficeCeiling006, PaintedPlaster015, PavingStones138, Plaster003, Tiles139, Wood051, Wood092; Poly Haven
   (https://polyhaven.com) concrete_floor, corrugated_iron, rusty_painted_metal, weathered_planks (`WeatheredPlanks`),
   rusty_corrugated_iron (`RustyCorrugated`). Some sets came via Tiddybub/3d-assets and operation-steel-tide.
+  Extraction big-map terrain/buildings (`textures/ph/`, Poly Haven CC0, 1K re-encoded to 512px WebP):
+  forest_ground_04, grass_ground, cliff_side, pine_bark, grey_roof_tiles_02, road_damaged,
+  brown_mud_leaves_01, damaged_plaster.
 - Decal atlas (`textures/DecalAtlas`): ambientCG GraffitiSet001, Leaking012A, Leaking014A, Leaking016A, Leaking019B,
   Sign004, Sign009, Sign021, Tape001, TireTracks001, AsphaltDamage001 (CC0; cropped, alpha derived/aged), plus
   procedurally generated oil-stain, scorch, crack and stencil cells made for this project.
