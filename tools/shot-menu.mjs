@@ -1,0 +1,18 @@
+import { chromium } from 'playwright';
+import { spawn } from 'node:child_process';
+const server = spawn('python3', ['-m','http.server','8918','--directory','dist'], {cwd: process.cwd()});
+await new Promise(r=>setTimeout(r,1000));
+const browser = await chromium.launch({executablePath: process.env.HOME+'/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell', args:['--use-gl=swiftshader','--enable-unsafe-swiftshader','--no-sandbox']});
+const page = await browser.newPage({viewport:{width:1440,height:900}});
+const errors=[]; page.on('pageerror',e=>errors.push(e.message));
+await page.goto('http://localhost:8918/',{waitUntil:'load',timeout:60000});
+await page.waitForSelector('#menu.on',{timeout:180000}).catch(()=>errors.push('menu timeout'));
+await page.waitForTimeout(2500);
+await page.screenshot({path:'screenshots/01-menu-zh.png'});
+await page.click('[data-lang="en"]'); await page.waitForTimeout(600);
+await page.screenshot({path:'screenshots/01-menu-en.png'});
+await page.click('nav [data-act="settings"]'); await page.waitForTimeout(600);
+await page.screenshot({path:'screenshots/05-settings.png'});
+const info = await page.evaluate(()=>({lang:document.documentElement.lang, quality:window.__game?.settings?.quality, upscaling:window.__game?.settings?.upscaling, qualityAuto:window.__game?.settings?.qualityAuto}));
+console.log(JSON.stringify(info), 'errors:', errors);
+await browser.close(); server.kill();

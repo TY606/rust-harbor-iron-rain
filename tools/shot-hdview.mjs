@@ -1,0 +1,13 @@
+import { chromium } from 'playwright';
+import { spawn } from 'node:child_process';
+const server=spawn('python3',['-m','http.server','8947','--directory','/tmp/hdview']);
+await new Promise(r=>setTimeout(r,1000));
+const browser=await chromium.launch({executablePath:process.env.HOME+'/.cache/ms-playwright/chromium_headless_shell-1259/chrome-headless-shell-linux64/chrome-headless-shell',args:['--use-gl=swiftshader','--enable-unsafe-swiftshader','--no-sandbox','--no-proxy-server','--allow-file-access-from-files']});
+const page=await browser.newPage({viewport:{width:960,height:600}});
+page.on('pageerror',e=>console.log('ERR',e.message));page.on('console',m=>console.log('CON',m.type(),m.text()));page.on('requestfailed',r=>console.log('REQFAIL',r.url()));
+await page.goto('file:///tmp/hdview/index.html',{waitUntil:'load',timeout:60000});
+await page.waitForFunction(()=>window.__ready&&window.__ready(),{timeout:15000});
+await page.waitForTimeout(1500);
+await page.screenshot({path:process.env.HOME+'/workspace/company/opengame-fps3/screenshots/pose-hd.png'});
+console.log('shot ok');
+await browser.close();server.kill();
