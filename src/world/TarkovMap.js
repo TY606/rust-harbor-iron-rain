@@ -1,5 +1,5 @@
 // Tarkov-style super-large extraction map: 1400x1400m heightmap terrain,
-// 6 zones (dorms / factory / village / depot / sawmill / checkpoint), forest,
+// 7 zones (dorms / factory / village / depot / sawmill / checkpoint / city high-rise district), forest,
 // road network, river, extraction points.
 //
 // Real-asset pass (director: no cartoon procedural look): vegetation, rocks,
@@ -32,11 +32,16 @@ export const ZONES = [
   { id: 'depot', name: '仓库枢纽', x: 80, z: 60, r: 160 },
   { id: 'sawmill', name: '伐木场', x: 420, z: 340, r: 140 },
   { id: 'checkpoint', name: '检查站', x: -60, z: -520, r: 110 },
+  { id: 'city', name: '城市街区', x: -40, z: 425, r: 195 },
 ];
 export const EXTRACTS = [
   { name: '撤离点·北桥', x: -40, z: -640 }, { name: '撤离点·东林道', x: 640, z: 120 },
   { name: '撤离点·南码头', x: 180, z: 640 }, { name: '撤离点·西哨所', x: -640, z: -80 },
 ];
+// city district movement data: building AABB colliders + walkable street rects
+export const CITY_COLLIDERS = [];
+export const CITY_STREETS = [];
+export const CITY_SPAWN = { x: 4, z: 593, yaw: Math.PI };
 const pads = [...ZONES.map(z => [z.x, z.z, z.r]), ...EXTRACTS.map(e => [e.x, e.z, 70])];
 
 export function heightAt(x, z) {
@@ -50,6 +55,10 @@ export function heightAt(x, z) {
     const d = Math.hypot(x - px, z - pz);
     if (d < pr) h = THREE.MathUtils.lerp(6, h, THREE.MathUtils.smoothstep(d, pr * 0.45, pr));
   }
+  // city district: rectangular flat pad so streets/slab sit on terrain, not under it
+  const cdx = Math.max(Math.abs(x + 40) - 205, 0), cdz = Math.max(Math.abs(z - 425) - 185, 0);
+  const cd = Math.hypot(cdx, cdz);
+  if (cd < 90) h = THREE.MathUtils.lerp(6, h, THREE.MathUtils.smoothstep(cd, 0, 90));
   return h;
 }
 
@@ -334,6 +343,9 @@ export async function buildTarkovMap(base = './assets/') {
     [[300, -320], [470, -60], [420, 340]],
     [[180, 680], [220, 430], [420, 340]],
     [[680, 120], [470, 90], [300, -140]],
+    [[80, 60], [-10, 300], [-40, 500], [60, 600], [180, 680]],
+    [[-380, 280], [-240, 380], [-40, 425]],
+    [[420, 340], [190, 420], [-40, 425]],
   ];
   R.forEach(p => root.add(road(p)));
 
@@ -351,7 +363,7 @@ export async function buildTarkovMap(base = './assets/') {
   const place = (obj, x, z, rot = 0) => { obj.position.set(x, heightAt(x, z) - 0.4, z); obj.rotation.y = rot; root.add(obj); return obj; };
 
   // placements for real components attached to buildings/zones
-  const P = { shutterDoor: [], shutterWin: [], aircon: [], lamp: [], bench: [], ladder: [], fence: [], crane: [] };
+  const P = { shutterDoor: [], shutterWin: [], aircon: [], lamp: [], bench: [], ladder: [], fence: [], crane: [], car: [], barrier: [], rubble: [], cityTree: [], trash: [] };
   const attach = (list, bx, bz, brot, lx, ly, lz, s = 1, extraRot = 0) => {
     const c = Math.cos(brot), sn = Math.sin(brot);
     list.push({
@@ -441,6 +453,162 @@ export async function buildTarkovMap(base = './assets/') {
     cabin.position.y = 13; tower.add(cabin);
     place(tower, -60, -520, .4);
   }
+
+  // ---------- city high-rise district (wasteland streets + shops) ----------
+  {
+    const CX = -40, CZ = 425, GY = heightAt(CX, CZ); // pad centre height (~6)
+    CITY_COLLIDERS.length = 0; CITY_STREETS.length = 0;
+    const glass = std({ color: 0x1d272d, roughness: .14, metalness: .65 });
+    const paving = std({ map: acg('PavingStones138'), normalMap: acg('PavingStones138', 'NormalGL'), color: 0x847e72 });
+    const cityAsphalt = std({ map: acg('Asphalt031'), normalMap: acg('Asphalt031', 'NormalGL'), color: 0x77736d, roughness: .96 });
+    // district ground slab (sidewalk paving) sitting on the flattened pad
+    const slab = new THREE.Mesh(scaleBoxUV(new THREE.BoxGeometry(392, 1.2, 352), 392, 1.2, 352, 6),
+      [concrete, concrete, paving, concrete, concrete, concrete]);
+    slab.position.set(CX, GY - 0.35, CZ); slab.receiveShadow = true; root.add(slab);
+    const topY = GY + 0.25;
+    const avenuesX = [-132, -44, 44, 132];        // north-south avenues (local x)
+    const streetsZ = [-118, -38, 42, 122];        // east-west streets (local z)
+    const flat = (w, d, mat, x, z, y) => {
+      const m = new THREE.Mesh(scaleBoxUV(new THREE.BoxGeometry(w, .18, d), w, .18, d, 13),
+        [mat, mat, mat, mat, mat, mat]);
+      m.position.set(x, y, z); m.receiveShadow = true; root.add(m); return m;
+    };
+    for (const lx of avenuesX) {
+      flat(21, 352, cityAsphalt, CX + lx, CZ, topY + .06);
+      CITY_STREETS.push({ x: CX + lx, z: CZ, w: 21, d: 352 });
+      for (const side of [-1, 1]) flat(4.6, 352, paving, CX + lx + side * 12.8, CZ, topY + .16); // sidewalks
+    }
+    for (const lz of streetsZ) {
+      flat(392, 19, cityAsphalt, CX, CZ + lz, topY + .08);
+      CITY_STREETS.push({ x: CX, z: CZ + lz, w: 392, d: 19 });
+      for (const side of [-1, 1]) flat(392, 4.2, paving, CX, CZ + lz + side * 11.6, topY + .18);
+    }
+    // lane dashes + crosswalks (instanced paint, worn white)
+    const paint = new THREE.InstancedMesh(new THREE.BoxGeometry(.32, .05, 3.4),
+      std({ color: 0xd8d4c8, roughness: .9 }), 900);
+    let pi = 0; const dummy = new THREE.Object3D();
+    const dash = (x, z, rot) => {
+      if (pi >= 900) return;
+      dummy.position.set(x, topY + .2, z); dummy.rotation.set(0, rot, 0);
+      dummy.scale.setScalar(1); dummy.updateMatrix(); paint.setMatrixAt(pi++, dummy.matrix);
+    };
+    for (const lx of avenuesX) for (let z = -168; z <= 168; z += 9) dash(CX + lx, CZ + z, 0);
+    for (const lz of streetsZ) for (let x = -188; x <= 188; x += 9) dash(CX + x, CZ + lz, Math.PI / 2);
+    for (const lx of avenuesX) for (const lz of streetsZ)
+      for (let k = -3; k <= 3; k++) { dash(CX + lx + k * 2.6, CZ + lz - 13.5, 0); dash(CX + lx + k * 2.6, CZ + lz + 13.5, 0); }
+    paint.count = pi; paint.receiveShadow = true; root.add(paint);
+    dummy.rotation.set(0, 0, 0);
+
+    // shop signs (canvas boards, wasteland-faded)
+    const signTex = (text, bg, fg) => canvasTex(512, (g, s2) => {
+      g.fillStyle = bg; g.fillRect(0, 0, s2, s2);
+      g.fillStyle = 'rgba(0,0,0,.18)';
+      for (let i = 0; i < 260; i++) g.fillRect(rnd() * s2, rnd() * s2, 3 + rnd() * 26, 2 + rnd() * 7);
+      g.font = 'bold 118px sans-serif'; g.textAlign = 'center'; g.fillStyle = fg;
+      g.fillText(text, s2 / 2, s2 / 2 + 44);
+    });
+    const SHOPS = [
+      ['惠民超市', '#7a2e22', '#f0d9a8'], ['同仁药店', '#274d3d', '#e8e4d2'], ['老街面馆', '#8a5a1e', '#fff2d8'],
+      ['五金建材', '#2e4256', '#dfe6ea'], ['锈港银行', '#3d3a33', '#e5cf8f'], ['夜归人旅店', '#4a2e4e', '#ecd8f2'],
+      ['汽修配件', '#5c3a26', '#f2e2c8'], ['烟酒副食', '#6e2430', '#f6e3c2'], ['手机维修', '#1e4a56', '#cfeef2'],
+      ['废品回收', '#4c5228', '#eef0d0'], ['兰州拉面', '#7a3a1a', '#ffe9c4'], ['诊所', '#33505e', '#e2f0f2'],
+    ];
+    let shopIdx = 0;
+    const towerMats = [facadeA, facadeB, facadeB, facadeA, facadeA];
+    const towerTints = [0xb8ac96, 0xa79c8a, 0xc2b8a4, 0x9d9484, 0xb2a48e, 0xa89a90];
+    // tower grid in the blocks between streets; heights 40-98m
+    const blockX = [-176, -88, 0, 88, 176], blockZ = [-78, 2, 82, 152];
+    let ti = 0;
+    for (const bx of blockX) for (const bz of blockZ) {
+      ti++;
+      if (ti === 8) continue; // one collapsed / rubble lot
+      const edge = Math.abs(bx) > 150;
+      const w = 30 + rnd() * 13, d = 27 + rnd() * 11;
+      const h = edge ? 34 + rnd() * 26 : 52 + rnd() * 46;
+      const x = CX + bx + (rnd() - .5) * 7, z = CZ + bz + (rnd() - .5) * 6;
+      const rot = rnd() > .5 ? 0 : Math.PI / 2;
+      const tw = rot ? d : w, td = rot ? w : d;
+      const tower = building(w, h, d, tinted(towerMats[ti % towerMats.length], towerTints[ti % towerTints.length]), roofFlat, 30);
+      // setback crown on tall towers
+      if (h > 68) {
+        const crown = building(w * .62, 9 + rnd() * 7, d * .62,
+          tinted(towerMats[(ti + 2) % towerMats.length], towerTints[(ti + 3) % towerTints.length]), roofFlat, 30);
+        crown.position.y = h + .6; tower.add(crown);
+      }
+      // rooftop water tank
+      if (rnd() > .4) {
+        const tank = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 4.6, 14), tinted(corrugated, 0x8e8676));
+        tank.position.set((rnd() - .5) * w * .5, h + 3, (rnd() - .5) * d * .5);
+        tank.castShadow = true; tower.add(tank);
+      }
+      tower.position.set(x, topY - .2, z); tower.rotation.y = rot; root.add(tower);
+      CITY_COLLIDERS.push({ x, z, w: tw + 12, d: td + 10, h });
+      // podium shop level (wider, storefront glass + sign + awning + shutters)
+      const pw = tw + 11, pd = td + 9, ph2 = 6.8;
+      const podium = building(pw, ph2, pd, tinted(plaster2, 0xb4a892), roofFlat, 12, { bare: true });
+      podium.position.set(x, topY - .15, z); root.add(podium);
+      const front = (bz <= 2 ? 1 : -1); // face nearest east-west street
+      const fz = z + front * (pd / 2);
+      const shopGlass = new THREE.Mesh(new THREE.BoxGeometry(pw * .82, 4.4, .35), glass);
+      shopGlass.position.set(x, topY + 2.5, fz + front * .1); root.add(shopGlass);
+      const [sName, sBg, sFg] = SHOPS[shopIdx++ % SHOPS.length];
+      const sign = new THREE.Mesh(new THREE.BoxGeometry(Math.min(pw * .78, 26), 2.5, .4),
+        std({ map: signTex(sName, sBg, sFg), roughness: .85 }));
+      sign.position.set(x, topY + 6.1, fz + front * .35);
+      if (front < 0) sign.rotation.y = Math.PI;
+      sign.castShadow = true; root.add(sign);
+      const awning = new THREE.Mesh(new THREE.BoxGeometry(pw * .8, .22, 3.4), tinted(corrugated, 0x9a8a72));
+      awning.position.set(x, topY + 4.95, fz + front * 1.8); awning.rotation.x = front * .32;
+      awning.castShadow = true; root.add(awning);
+      for (let k = 0; k < 3; k++)
+        P.shutterDoor.push({ x: x - pw * .3 + k * pw * .3, z: fz + front * .3, y: topY, rot: front > 0 ? 0 : Math.PI, s: 1.25 });
+      for (let k = 0; k < 9; k++) // AC units up the facade
+        P.aircon.push({ x: x + (rnd() - .5) * tw * .85, z: z + front * (td / 2 + .4), y: topY + 9 + rnd() * (h - 13), rot: front > 0 ? 0 : Math.PI, s: 1 });
+      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(.35, 4.4, pd * .8), glass);
+      sideGlass.position.set(x + pw / 2 + .1, topY + 2.5, z); root.add(sideGlass);
+      const [s2Name, s2Bg, s2Fg] = SHOPS[shopIdx++ % SHOPS.length];
+      const sign2 = new THREE.Mesh(new THREE.BoxGeometry(.4, 2.5, Math.min(pd * .76, 24)),
+        std({ map: signTex(s2Name, s2Bg, s2Fg), roughness: .85 }));
+      sign2.position.set(x + pw / 2 + .35, topY + 6.1, z); sign2.castShadow = true; root.add(sign2);
+      const awning2 = new THREE.Mesh(new THREE.BoxGeometry(3.4, .22, pd * .78), tinted(corrugated, 0x8a7a64));
+      awning2.position.set(x + pw / 2 + 1.8, topY + 4.95, z); awning2.rotation.z = -.32;
+      awning2.castShadow = true; root.add(awning2);
+      P.bench.push({ x: x + pw * .32, z: fz + front * 4.6, y: topY + .35, rot: front > 0 ? Math.PI : 0, s: 1.4 });
+      if (rnd() > .45) P.ladder.push({ x: x + tw / 2 + .5, z: z + (rnd() - .5) * td * .5, y: topY + .3, rot: Math.PI / 2, s: 3.4 });
+    }
+    // collapsed lot: rubble, tilted slab, exposed rebar-ish beams, fence
+    {
+      const x = CX + 0, z = CZ + 2;
+      const stub = building(34, 13, 30, tinted(facadeB, 0xa29886), roofFlat, 30);
+      stub.position.set(x, topY - .2, z); stub.rotation.z = .045; root.add(stub);
+      CITY_COLLIDERS.push({ x, z, w: 40, d: 36, h: 13 });
+      const slabTilt = new THREE.Mesh(new THREE.BoxGeometry(30, 1.1, 24), concrete);
+      slabTilt.position.set(x + 9, topY + 6.5, z + 7); slabTilt.rotation.set(.5, .3, .22);
+      slabTilt.castShadow = slabTilt.receiveShadow = true; root.add(slabTilt);
+      for (let i = 0; i < 46; i++)
+        P.rubble.push({ x: x + (rnd() - .5) * 62, z: z + (rnd() - .5) * 54, rot: rnd() * Math.PI * 2, s: .7 + rnd() * 1.7, y: topY, yOff: -.2 });
+      for (let i = 0; i < 10; i++) {
+        const a = i / 10 * Math.PI * 2;
+        P.fence.push({ x: x + Math.cos(a) * 40, z: z + Math.sin(a) * 34, y: topY, rot: -a + Math.PI / 2, s: 1.2 });
+      }
+    }
+    // street furniture: lamps, parked wreck cars, barriers, trees, trash
+    for (const lx of avenuesX) for (let z = -160; z <= 160; z += 40) {
+      P.lamp.push({ x: CX + lx + 12.6, z: CZ + z, y: topY, rot: Math.PI, s: 1.7 });
+      P.lamp.push({ x: CX + lx - 12.6, z: CZ + z + 20, y: topY, rot: 0, s: 1.7 });
+      if (rnd() > .35) P.car.push({ x: CX + lx + (rnd() > .5 ? 7.6 : -7.6), z: CZ + z + (rnd() - .5) * 16, y: topY + .18, rot: (rnd() - .5) * .35 + (rnd() > .5 ? 0 : Math.PI), s: 1.02, yOff: 0 });
+      if (rnd() > .5) P.cityTree.push({ x: CX + lx + (rnd() > .5 ? 12.8 : -12.8), z: CZ + z + 10, y: topY, rot: rnd() * Math.PI * 2, s: 1.7 + rnd() * .8, sy: 2.1 + rnd(), yOff: -.2 });
+    }
+    for (const lz of streetsZ) for (let x = -180; x <= 180; x += 45) {
+      if (rnd() > .45) P.car.push({ x: CX + x + (rnd() - .5) * 14, z: CZ + lz + (rnd() > .5 ? 6.4 : -6.4), y: topY + .2, rot: Math.PI / 2 + (rnd() - .5) * .3, s: 1.02, yOff: 0 });
+      if (rnd() > .55) P.trash.push({ x: CX + x, z: CZ + lz + (rnd() > .5 ? 11.4 : -11.4), y: topY + .15, rot: rnd() * Math.PI * 2, s: 1 + rnd() * .6, yOff: 0 });
+    }
+    for (let i = 0; i < 26; i++) { // checkpoint-style barriers across avenue mouths
+      const lx = avenuesX[i % avenuesX.length];
+      P.barrier.push({ x: CX + lx + (rnd() - .5) * 13, z: CZ + (i % 2 ? 158 : -158) + (rnd() - .5) * 8, y: topY + .15, rot: rnd() * .8 - .4, s: 1.9, yOff: 0 });
+    }
+  }
+
   // chainlink perimeter runs: factory + depot + checkpoint
   for (const [cx, cz, rad, n] of [[300, -320, 150, 26], [80, 60, 140, 22], [-60, -520, 85, 16]]) {
     for (let i = 0; i < n; i++) {
@@ -603,6 +771,11 @@ export async function buildTarkovMap(base = './assets/') {
   add('models/real/wooden_ladder_02.glb', P.ladder, { shadow: false });
   add('models/real/modular_chainlink_fence.glb', P.fence, { shadow: false });
   add('models/real/overhead_crane.glb', P.crane);
+  add('models/props/covered_car/covered_car.glb', P.car);
+  add('models/props/concrete_road_barrier/concrete_road_barrier.glb', P.barrier);
+  add('models/nature/boulder_01.glb', P.rubble);
+  add('models/nature/tree_small_02.glb', P.cityTree);
+  add('models/props/trashbag/trashbag.glb', P.trash, { shadow: false });
 
   await Promise.all(jobs);
 
