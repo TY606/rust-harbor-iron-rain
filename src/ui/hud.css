@@ -857,6 +857,10 @@ canvas.showcase:active { cursor: grabbing; }
 canvas.showcase.tall { height: 58vh; }
 canvas.showcase.short { height: 180px; margin-bottom: 10px; }
 .modhint { margin-top: 10px; color: var(--faint); font: 600 12px var(--font); letter-spacing: 0.14em; }
+.mapwrap { position: relative; }
+.crosshair { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%);
+  color: #ffd98a; font: 700 26px var(--font); text-shadow: 0 0 6px rgba(0,0,0,.9);
+  pointer-events: none; user-select: none; }
 .profilegrid { display: grid; grid-template-columns: minmax(0,1.15fr) minmax(0,1fr); gap: 22px; }
 .profilectl h4 { margin: 16px 0 10px; font: 700 12px var(--font); letter-spacing: 0.3em; color: var(--dim); text-transform: uppercase; }
 .profilectl h4:first-child { margin-top: 0; }

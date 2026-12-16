@@ -10,6 +10,7 @@
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
 import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 
 export const MAP_SIZE = 1400;
 const HALF = MAP_SIZE / 2;
@@ -41,7 +42,16 @@ export const EXTRACTS = [
 // city district movement data: building AABB colliders + walkable street rects
 export const CITY_COLLIDERS = [];
 export const CITY_STREETS = [];
-export const CITY_SPAWN = { x: 4, z: 593, yaw: Math.PI };
+export const CITY_SPAWN = { x: 4, z: 593, yaw: 0 };
+// enterable-tower movement data (world-space, axis-aligned; towers rotate 0/90deg)
+// WALLS: solid AABBs {minX,maxX,minZ,maxZ,minY,maxY}
+// FLOORS: walkable flat surfaces {minX,maxX,minZ,maxZ,y}
+// RAMPS: stair flights {minX,maxX,minZ,maxZ,axis,from,to,y0,y1} height lerps from->to along axis
+export const CITY_WALLS = [];
+export const CITY_FLOORS = [];
+export const CITY_RAMPS = [];
+export const CITY_ENTERABLE = []; // {x,z,doorX,doorZ,front,floors,h,name}
+export const CITY_TARGETS = [];   // {x,y,z} practice targets inside first tower
 const pads = [...ZONES.map(z => [z.x, z.z, z.r]), ...EXTRACTS.map(e => [e.x, e.z, 70])];
 
 export function heightAt(x, z) {
@@ -253,6 +263,377 @@ function prismRoof(w, h, d, mat) {
   return m;
 }
 
+// ---------- enterable tower interiors ----------
+// All interior boxes are collected per material and merged into one mesh each,
+// so 19 towers x up to 9 fitted floors stay cheap. Colliders/floors/ramps are
+// exported above for the walk mode in Modules.js.
+const boxLists = new Map();
+function pushBox(mat, cx, cy, cz, sx, sy, sz, uv = 4) {
+  if (!boxLists.has(mat)) boxLists.set(mat, []);
+  boxLists.get(mat).push([cx, cy, cz, sx, sy, sz, uv]);
+}
+function flushBoxes(root) {
+  for (const [mat, list] of boxLists) {
+    const geos = list.map(([cx, cy, cz, sx, sy, sz, uv]) => {
+      const g = scaleBoxUV(new THREE.BoxGeometry(sx, sy, sz), sx, sy, sz, uv);
+      g.translate(cx, cy, cz);
+      return g;
+    });
+    const mesh = new THREE.Mesh(mergeGeometries(geos), mat);
+    mesh.castShadow = mesh.receiveShadow = true;
+    root.add(mesh);
+    geos.forEach(g => g.dispose());
+  }
+  boxLists.clear();
+}
+
+// Build one enterable tower: hollow shell with real window openings, podium
+// shop + lobby on the ground floor, switchback stair core, corridor + rooms
+// with furniture cover on every fitted floor. Upper floors above the fitted
+// cap stay a solid shell (stairwell blocked with rubble, wasteland style).
+// ctx: shared materials/helpers from buildTarkovMap. Returns nothing; visual
+// boxes go to boxLists (flush later), movement data to CITY_* exports.
+function buildEnterableTower(ctx, o) {
+  const { x, z, w, d, h, rot, topY, front, facadeMat, name } = o;
+  const FH = 3.8;                                   // floor height
+  const floors = Math.max(4, Math.min(9, Math.floor(h / FH)));
+  const enterH = floors * FH;
+  const baseY = topY - 0.2;                         // tower base (matches old solid placement)
+  const pw = (rot ? d : w) + 11, pd = (rot ? w : d) + 9; // podium world footprint
+  const M = ctx.mats;
+  // local (lx,lz) -> world; rot is 0 or PI/2
+  const W2 = (lx, lz) => rot ? [x + lz, z - lx] : [x + lx, z + lz];
+  const box = (mat, lx, ly, lz, sx, sy, sz, uv = 4, collide = true) => {
+    const [wx, wz] = W2(lx, lz);
+    const wsx = rot ? sz : sx, wsz = rot ? sx : sz;
+    pushBox(mat, wx, baseY + ly, wz, wsx, sy, wsz, uv);
+    if (collide) CITY_WALLS.push({
+      minX: wx - wsx / 2, maxX: wx + wsx / 2, minZ: wz - wsz / 2, maxZ: wz + wsz / 2,
+      minY: baseY + ly - sy / 2, maxY: baseY + ly + sy / 2,
+    });
+  };
+  const floorSurf = (lx, lz, sx, sz, ly) => {
+    const [wx, wz] = W2(lx, lz);
+    const wsx = rot ? sz : sx, wsz = rot ? sx : sz;
+    CITY_FLOORS.push({ minX: wx - wsx / 2, maxX: wx + wsx / 2, minZ: wz - wsz / 2, maxZ: wz + wsz / 2, y: baseY + ly });
+  };
+  // stair flight ramp along local z (from lz0 at ly0 to lz1 at ly1), width sx at lx
+  const rampZ = (lx, sx, lz0, ly0, lz1, ly1) => {
+    const [ax, az] = W2(lx, lz0), [bx, bz] = W2(lx, lz1);
+    CITY_RAMPS.push({
+      minX: Math.min(ax, bx) - (rot ? Math.abs(bx - ax) / 2 + 0 : sx / 2),
+      maxX: Math.max(ax, bx) + (rot ? Math.abs(bx - ax) / 2 + 0 : sx / 2),
+      minZ: Math.min(az, bz) - (rot ? sx / 2 : Math.abs(bz - az) / 2),
+      maxZ: Math.max(az, bz) + (rot ? sx / 2 : Math.abs(bz - az) / 2),
+      axis: rot ? 'x' : 'z', from: rot ? ax : az, to: rot ? bx : bz,
+      y0: baseY + ly0, y1: baseY + ly1,
+    });
+    // fix extents: ramp rect is flight footprint, not centre-expanded
+    const r = CITY_RAMPS[CITY_RAMPS.length - 1];
+    if (rot) { r.minX = Math.min(ax, bx); r.maxX = Math.max(ax, bx); r.minZ = az - sx / 2; r.maxZ = az + sx / 2; }
+    else { r.minZ = Math.min(az, bz); r.maxZ = Math.max(az, bz); r.minX = ax - sx / 2; r.maxX = ax + sx / 2; }
+  };
+
+  const shaftX0 = -w / 2 + 0.35, shaftX1 = shaftX0 + 6.6;   // stair core, west end
+  const shaftZ = 3.4;                                        // shaft half-depth
+  const crossX1 = shaftX1 + 2.6;                             // cross-corridor east edge
+  const doorZ = 2.85;                                        // stair door centre (south landing)
+
+  // ---- perimeter wall with window bays (one floor band) ----
+  // wall runs along local axis; openings: windows every bay, optional door gap
+  const facadeWall = (horizontal, fixed, from, to, ly, doorAt = null) => {
+    const len = to - from, bays = Math.max(3, Math.round(len / 4.2)), bay = len / bays;
+    const sillH = 0.92, winH = 1.55, headY = sillH + winH;
+    const seg = (a, b, y0, y1, mat, thick, off, collide = true) => {
+      if (b - a < 0.05 || y1 - y0 < 0.05) return;
+      const c = (a + b) / 2, L = b - a;
+      if (horizontal) box(mat, c, ly + (y0 + y1) / 2, fixed + off, L, y1 - y0, thick, 30, collide);
+      else box(mat, fixed + off, ly + (y0 + y1) / 2, c, thick, y1 - y0, L, 30, collide);
+    };
+    const s = Math.sign(fixed) || 1;
+    const doorBay = doorAt === null ? -1 : Math.floor((doorAt - from) / bay);
+    for (const [mat, thick, off, collide] of [[facadeMat, 0.2, 0.1, true], [M.interior, 0.16, -0.1, false]]) {
+      // continuous sill + header bands (door bay: header only, above door)
+      if (doorBay < 0) {
+        seg(from, to, 0, sillH, mat, thick, s * off, collide);
+        seg(from, to, headY, FH, mat, thick, s * off, collide);
+      } else {
+        const da = from + doorBay * bay, db = da + bay;
+        seg(from, da, 0, sillH, mat, thick, s * off, collide);
+        seg(db, to, 0, sillH, mat, thick, s * off, collide);
+        seg(from, da, headY, FH, mat, thick, s * off, collide);
+        seg(db, to, headY, FH, mat, thick, s * off, collide);
+        seg(da, db, 2.5, FH, mat, thick, s * off, collide);
+      }
+      // pillars between window openings
+      for (let i = 0; i < bays; i++) {
+        const a = from + i * bay, b = a + bay, winW = Math.min(2.3, bay - 1.2);
+        const wa = a + (bay - winW) / 2, wb = wa + winW;
+        if (i === doorBay) {
+          seg(a, wa - 0.35, 0, 2.5, mat, thick, s * off, collide);
+          seg(wb + 0.35, b, 0, 2.5, mat, thick, s * off, collide);
+        } else {
+          seg(a, wa, sillH, headY, mat, thick, s * off, collide);
+          seg(wb, b, sillH, headY, mat, thick, s * off, collide);
+        }
+      }
+    }
+    for (let i = 0; i < bays; i++) {
+      if (i === doorBay || rnd() <= 0.42) continue; // surviving glass pane
+      const a = from + i * bay, winW = Math.min(2.3, bay - 1.2);
+      const c = a + bay / 2;
+      if (horizontal) box(M.glass, c, ly + sillH + winH / 2, fixed, winW, winH, 0.05, 4, false);
+      else box(M.glass, fixed, ly + sillH + winH / 2, c, 0.05, winH, winW, 4, false);
+    }
+  };
+
+  // ---- furniture / cover helpers (local coords, floor ly) ----
+  const desk = (lx, lz, ly, alongX = true) => {
+    const sx = alongX ? 1.9 : 0.85, sz = alongX ? 0.85 : 1.9;
+    box(M.wood, lx, ly + 0.74, lz, sx, 0.08, sz, 2.2);
+    box(M.metal, lx - (alongX ? 0.78 : 0), ly + 0.36, lz - (alongX ? 0 : 0.78), alongX ? 0.4 : 0.8, 0.72, alongX ? 0.8 : 0.4, 2.2);
+    box(M.metal, lx + (alongX ? 0.78 : 0), ly + 0.36, lz + (alongX ? 0 : 0.78), alongX ? 0.4 : 0.8, 0.72, alongX ? 0.8 : 0.4, 2.2);
+    if (rnd() > 0.4) box(M.dark, lx + (rnd() - .5) * .8, ly + 1.05, lz + (rnd() - .5) * .4, 0.55, 0.42, 0.08, 2, false); // dead monitor
+  };
+  const cabinet = (lx, lz, ly, alongX = true) =>
+    box(M.metal, lx, ly + 0.9, lz, alongX ? 1.5 : 0.55, 1.8, alongX ? 0.55 : 1.5, 2.2);
+  const crates = (lx, lz, ly, n = 3) => {
+    for (let i = 0; i < n; i++)
+      box(M.crate, lx + (rnd() - .5) * .5, ly + 0.42 + (i > 1 ? 0.85 : 0), lz + (i % 2 ? 0.55 : -0.3), 0.85, 0.85, 0.85, 1.6);
+  };
+  const sofa = (lx, lz, ly, alongX = true) => {
+    box(M.fabric, lx, ly + 0.32, lz, alongX ? 2.1 : 0.95, 0.5, alongX ? 0.95 : 2.1, 2.4);
+    box(M.fabric, lx - (alongX ? 0 : 0.38), ly + 0.72, lz - (alongX ? 0.38 : 0), alongX ? 2.1 : 0.22, 0.85, alongX ? 0.22 : 2.1, 2.4);
+  };
+  const shelfRow = (lx, lz, ly, len, alongX = true) => {
+    for (let s = 0; s < 3; s++)
+      box(M.metal, lx, ly + 0.45 + s * 0.62, lz, alongX ? len : 0.55, 0.07, alongX ? 0.55 : len, 2.4);
+    for (const e of [-1, 1])
+      box(M.metal, lx + (alongX ? e * len / 2 : 0), ly + 0.95, lz + (alongX ? 0 : e * len / 2), 0.08, 1.9, 0.55, 2.4);
+    for (let i = 0; i < len * 1.6; i++) // stock boxes on shelves
+      box(M.crate, lx + (alongX ? (rnd() - .5) * (len - .6) : (rnd() - .5) * .2),
+        ly + 0.72 + ((rnd() * 3) | 0) * 0.62, lz + (alongX ? (rnd() - .5) * .2 : (rnd() - .5) * (len - .6)),
+        0.42, 0.42, 0.42, 1.4, false);
+    // collider for the whole row
+    const [wx, wz] = W2(lx, lz);
+    CITY_WALLS.push({
+      minX: wx - (rot ? 0.3 : (alongX ? len / 2 : 0.3)), maxX: wx + (rot ? 0.3 : (alongX ? len / 2 : 0.3)),
+      minZ: wz - (rot ? (alongX ? len / 2 : 0.3) : 0.3), maxZ: wz + (rot ? (alongX ? len / 2 : 0.3) : 0.3),
+      minY: baseY + ly, maxY: baseY + ly + 1.9,
+    });
+  };
+  const lightPanel = (lx, lz, ly) =>
+    box(M.lightPanel, lx, ly + FH - 0.09, lz, 1.7, 0.07, 0.55, 2, false);
+
+  // ---- podium: shop shell around tower base (world-axis aligned) ----
+  {
+    const ph2 = 6.8, py = topY - 0.15;
+    const pbox = (mat, cx, cy, cz, sx, sy, sz, uv = 10, collide = true) => {
+      pushBox(mat, cx, cy, cz, sx, sy, sz, uv);
+      if (collide) CITY_WALLS.push({
+        minX: cx - sx / 2, maxX: cx + sx / 2, minZ: cz - sz / 2, maxZ: cz + sz / 2,
+        minY: cy - sy / 2, maxY: cy + sy / 2,
+      });
+    };
+    const fz = z + front * (pd / 2);
+    // back + side walls
+    pbox(M.podiumWall, x, py + ph2 / 2, z - front * (pd / 2 - 0.18), pw, ph2, 0.36, 12);
+    for (const s of [-1, 1]) pbox(M.podiumWall, x + s * (pw / 2 - 0.18), py + ph2 / 2, z, 0.36, ph2, pd, 12);
+    // front: header band + glass storefront with central entrance gap (5m)
+    pbox(M.podiumWall, x, py + ph2 - 0.9, fz - front * 0.18, pw, 1.8, 0.36, 12);
+    const gapHalf = 2.5, glassW = pw / 2 - gapHalf;
+    for (const s of [-1, 1]) {
+      pbox(M.glass, x + s * (gapHalf + glassW / 2), py + 2.5, fz - front * 0.1, glassW, 5.0, 0.12, 6);
+      pbox(M.metal, x + s * gapHalf, py + 2.5, fz - front * 0.1, 0.22, 5.0, 0.3, 4); // door frame post
+      for (let mI = 1; mI < 5; mI++) // mullions
+        pbox(M.metal, x + s * (gapHalf + glassW * mI / 5), py + 2.5, fz - front * 0.1, 0.14, 5.0, 0.2, 4, false);
+    }
+    // podium roof slab (terrace) + parapet; tower rises through the middle
+    pbox(M.roofSlab, x, py + ph2 + 0.12, z, pw, 0.24, pd, 8, false);
+    CITY_FLOORS.push({ minX: x - pw / 2, maxX: x + pw / 2, minZ: z - pd / 2, maxZ: z + pd / 2, y: py + ph2 + 0.24 });
+    for (const s of [-1, 1]) {
+      pbox(M.concrete, x, py + ph2 + 0.65, z + s * (pd / 2 - 0.15), pw, 0.85, 0.3, 8);
+      pbox(M.concrete, x + s * (pw / 2 - 0.15), py + ph2 + 0.65, z, 0.3, 0.85, pd, 8);
+    }
+    CITY_FLOORS.push({ minX: x - pw / 2, maxX: x + pw / 2, minZ: z - pd / 2, maxZ: z + pd / 2, y: topY + 0.16 });
+  }
+
+  // ---- tower floors ----
+  for (let f = 0; f < floors; f++) {
+    const ly = f * FH;
+    const ground = f === 0;
+    // perimeter: ground floor front has lobby opening toward podium entrance.
+    // local +z faces world front when rot=0; when rot=90 local +x faces +z world.
+    const frontLocal = rot ? (front > 0 ? 'px' : 'nx') : (front > 0 ? 'pz' : 'nz');
+    const doorFor = (side) => (ground && side === frontLocal) ? 0 : null;
+    facadeWall(true, d / 2 - 0.18, -w / 2, w / 2, ly, doorFor('pz'));
+    facadeWall(true, -d / 2 + 0.18, -w / 2, w / 2, ly, doorFor('nz'));
+    facadeWall(false, w / 2 - 0.18, -d / 2, d / 2, ly, doorFor('px'));
+    facadeWall(false, -w / 2 + 0.18, -d / 2, d / 2, ly, doorFor('nx'));
+    // floor slab (top at ly) with stairwell hole, except ground (podium floor)
+    if (f > 0) {
+      const slab = (lx, lz, sx, sz) => {
+        box(M.ceiling, lx, ly - 0.14, lz, sx, 0.28, sz, 7, false);
+        box(M.floorTile, lx, ly + 0.02, lz, sx, 0.05, sz, 7, false);
+        floorSurf(lx, lz, sx, sz, ly + 0.05);
+      };
+      slab((shaftX1 + w / 2) / 2, 0, w / 2 - shaftX1, d);                       // east of shaft
+      slab((shaftX0 + shaftX1) / 2, (shaftZ + d / 2) / 2, shaftX1 - shaftX0, d / 2 - shaftZ); // shaft south strip
+      slab((shaftX0 + shaftX1) / 2, -(shaftZ + d / 2) / 2, shaftX1 - shaftX0, d / 2 - shaftZ); // shaft north strip
+      slab((shaftX0 + shaftX1) / 2, (2.3 + shaftZ) / 2, shaftX1 - shaftX0, shaftZ - 2.3);   // south landing
+    } else {
+      floorSurf(0, 0, w, d, 0.2);
+    }
+    // stair core walls: east wall with door, north/south walls
+    const coreWallX = shaftX1;
+    box(M.interior, coreWallX, ly + FH / 2, (doorZ - 0.62 - shaftZ) / 2 - 0, 0.24, FH, (doorZ - 0.62) + shaftZ, 5);
+    box(M.interior, coreWallX, ly + FH / 2, (doorZ + 0.62 + shaftZ) / 2, 0.24, FH, shaftZ - doorZ - 0.62, 5);
+    box(M.interior, coreWallX, ly + 2.5 + (FH - 2.5) / 2, doorZ, 0.24, FH - 2.5, 1.24, 5);
+    box(M.exitSign, coreWallX + 0.2, ly + 2.72, doorZ, 0.08, 0.3, 0.95, 2, false);
+    for (const s of [-1, 1])
+      box(M.interior, (shaftX0 + shaftX1) / 2, ly + FH / 2, s * shaftZ, shaftX1 - shaftX0, FH, 0.24, 5);
+    // elevator shaft block beside cross-corridor (closed steel doors)
+    box(M.concrete, shaftX1 + 1.3, ly + FH / 2, -shaftZ + 1.3, 2.6, FH, 2.6, 6);
+    box(M.metal, shaftX1 + 1.3, ly + 1.15, -shaftZ + 2.62, 1.5, 2.3, 0.1, 3, false);
+    // stairs to next floor (or rubble-blocked at fitted cap)
+    if (f < floors - 1) {
+      const flight = (lx, lzFrom, lyFrom, lzTo, lyTo) => {
+        const steps = 12;
+        for (let sI = 0; sI < steps; sI++) {
+          const t = (sI + 0.5) / steps;
+          box(M.concrete, lx, lyFrom + (lyTo - lyFrom) * t - 0.09, lzFrom + (lzTo - lzFrom) * t,
+            1.6, 0.18, Math.abs(lzTo - lzFrom) / steps + 0.06, 4, false);
+        }
+        // solid stair base (stepped) so players climb the flight, not walk under it
+        for (let sI = 0; sI < 4; sI++) {
+          const t0 = sI / 4, t1 = (sI + 1) / 4;
+          const topY2 = lyFrom + (lyTo - lyFrom) * t1;
+          if (topY2 - ly > 0.12)
+            box(M.concrete, lx, ly + (topY2 - ly) / 2 - 0.04, lzFrom + (lzTo - lzFrom) * (t0 + t1) / 2,
+              1.25, topY2 - ly, Math.abs(lzTo - lzFrom) / 4 + 0.04, 5);
+        }
+        rampZ(lx, 2.05, lzFrom, lyFrom + 0.05, lzTo, lyTo + 0.05);
+        // handrail
+        box(M.metal, lx + 0.86, (lyFrom + lyTo) / 2 + 0.95, (lzFrom + lzTo) / 2, 0.07, 0.07, Math.abs(lzTo - lzFrom), 3, false);
+      };
+      flight(shaftX0 + 1.7, 2.3, ly, -2.2, ly + FH / 2);          // south -> north, half
+      box(M.concrete, (shaftX0 + shaftX1) / 2, ly + FH / 2 - 0.14, -(2.2 + shaftZ) / 2,
+        shaftX1 - shaftX0, 0.28, shaftZ - 2.2, 6, false);          // north landing
+      box(M.interior, (shaftX0 + shaftX1) / 2, ly + (FH / 2 - 0.28) / 2, -(2.2 + shaftZ) / 2,
+        shaftX1 - shaftX0, FH / 2 - 0.28, shaftZ - 2.2, 6);        // solid under landing
+      floorSurf((shaftX0 + shaftX1) / 2, -(2.2 + shaftZ) / 2, shaftX1 - shaftX0, shaftZ - 2.2, ly + FH / 2 + 0.02);
+      flight(shaftX0 + 4.9, -2.2, ly + FH / 2, 2.3, ly + FH);     // north -> south, top
+      // well guard rail between flights
+      box(M.metal, shaftX0 + 3.3, ly + 0.55, -0.15, 0.08, 1.1, 3.9, 3);
+      box(M.metal, shaftX0 + 3.3, ly + FH / 2 + 0.55, -0.15, 0.08, 1.1, 3.9, 3);
+    } else if (h > enterH + 2) {
+      crates(shaftX0 + 2.2, 1.6, ly, 5); crates(shaftX0 + 4.6, -1.2, ly, 4); // collapsed upper floors
+      box(M.concrete, shaftX0 + 3.3, ly + 1.5, 0.2, 5.6, 0.5, 3.4, 6);
+    }
+    // cross-corridor + main corridor + rooms (upper floors; ground = lobby)
+    if (!ground) {
+      // corridor walls z=+-1.2 from crossX1 to east wall, door gaps per room
+      const roomEdges = [];
+      let rx = crossX1;
+      while (rx < w / 2 - 5.5) { roomEdges.push(rx); rx += 6.4 + rnd() * 2.2; }
+      roomEdges.push(w / 2 - 0.35);
+      for (const side of [-1, 1]) {
+        const wz = side * 1.2;
+        for (let i = 0; i < roomEdges.length - 1; i++) {
+          const a = roomEdges[i], b = roomEdges[i + 1], doorC = a + 1.35;
+          box(M.interior, (a + doorC - 0.55) / 2, ly + FH / 2, wz, doorC - 0.55 - a, FH, 0.2, 5);
+          box(M.interior, (doorC + 0.55 + b) / 2, ly + FH / 2, wz, b - doorC - 0.55, FH, 0.2, 5);
+          box(M.interior, doorC, ly + 2.42 + (FH - 2.42) / 2, wz, 1.1, FH - 2.42, 0.2, 5);
+          // ajar door panel
+          box(M.wood, doorC - 0.5, ly + 1.18, wz + side * 0.42, 0.95, 2.36, 0.07, 2.6, false);
+          // room divider at b (except last)
+          if (i < roomEdges.length - 2)
+            box(M.interior, b, ly + FH / 2, side * (1.2 + (d / 2 - 1.2) / 2), 0.2, FH, d / 2 - 1.55, 5);
+          // furnish room
+          const cx = (a + b) / 2, cz = side * (d / 4 + 0.6);
+          const kind = rnd();
+          if (kind < 0.45) { desk(cx - 1.2, cz, ly); desk(cx + 1.4, cz + side * 1.6, ly); cabinet(b - 0.6, side * (d / 2 - 1.1), ly, false); }
+          else if (kind < 0.7) { sofa(cx, side * (d / 2 - 1.6), ly); desk(cx + 1.8, cz, ly, false); crates(a + 1.1, side * (d / 2 - 1.2), ly, 3); }
+          else { shelfRow(cx, side * (d / 2 - 1.0), ly, Math.min(5.4, b - a - 1.4)); crates(cx - 1.6, cz, ly, 4); cabinet(a + 0.7, side * 2.2, ly, false); }
+          lightPanel(cx, cz, ly);
+        }
+        // corridor pillars + occasional cover
+        for (let px = crossX1 + 4; px < w / 2 - 2; px += 8.5)
+          box(M.concrete, px, ly + FH / 2, side * 1.45, 0.55, FH, 0.55, 5);
+      }
+      if (rnd() > 0.35) crates(crossX1 + 3 + rnd() * (w / 2 - crossX1 - 6), rnd() > .5 ? 0.75 : -0.75, ly, 2);
+      for (let px = crossX1 + 3; px < w / 2 - 2; px += 7) lightPanel(px, 0, ly);
+      lightPanel(shaftX1 + 1.3, doorZ, ly);
+    } else {
+      // ground lobby inside tower footprint + shop floor in podium ring
+      for (const px of [-6, 0, 6]) for (const pz of [-d / 4, d / 4])
+        if (px > shaftX1) box(M.concrete, px, ly + FH / 2, pz, 0.7, FH, 0.7, 5);
+      // reception desk facing entrance
+      const ent = frontLocal;
+      if (ent === 'pz' || ent === 'nz') {
+        const s = ent === 'pz' ? 1 : -1;
+        box(M.wood, 0, ly + 0.55, s * (d / 2 - 4.2), 5.2, 1.1, 1.0, 2.6);
+        box(M.dark, 0, ly + 1.32, s * (d / 2 - 4.2), 1.1, 0.45, 0.1, 2, false);
+        sofa(-5.4, s * (d / 2 - 2.2), ly); sofa(5.4, s * (d / 2 - 2.2), ly);
+      } else {
+        const s = ent === 'px' ? 1 : -1;
+        box(M.wood, s * (w / 2 - 4.2), ly + 0.55, 0, 1.0, 1.1, 5.2, 2.6);
+        sofa(s * (w / 2 - 2.2), -5.4, ly, false); sofa(s * (w / 2 - 2.2), 5.4, ly, false);
+      }
+      // back offices / storage rooms along north & south walls, east portion
+      // only so the central lobby and stair route stay open
+      for (const side of [-1, 1]) {
+        const a = 2.5, b = w / 2 - 0.35, doorC = a + 2.2;
+        box(M.interior, (a + doorC - 0.55) / 2, ly + FH / 2, side * (d / 2 - 5.2), doorC - 0.55 - a, FH, 0.2, 5);
+        box(M.interior, (doorC + 0.55 + b) / 2, ly + FH / 2, side * (d / 2 - 5.2), b - doorC - 0.55, FH, 0.2, 5);
+        desk((a + b) / 2 - 2, side * (d / 2 - 2.8), ly);
+        cabinet(b - 0.8, side * (d / 2 - 2.6), ly, false);
+        crates(a + 1.4, side * (d / 2 - 3.4), ly, 3);
+      }
+      for (let px = -4; px <= 8; px += 6) { lightPanel(px, -3.4, ly); lightPanel(px, 3.4, ly); }
+      // shop shelves in podium ring (front + sides), world-axis rows
+      const shopY = 0.36;
+      const shelfWorld = (cx, cz, len, alongX) => {
+        // reuse shelfRow via local transform inverse: only when rot=0; else swap
+        if (!rot) shelfRow(cx - x, cz - z, shopY, len, alongX);
+        else shelfRow(-(cz - z), cx - x, shopY, len, !alongX);
+      };
+      const fz2 = z + front * (pd / 2 - 3.4);
+      shelfWorld(x - pw * 0.3, fz2, pw * 0.34, true);
+      shelfWorld(x + pw * 0.3, fz2, pw * 0.34, true);
+      shelfWorld(x - pw / 2 + 3.2, z, pd * 0.55, false);
+      shelfWorld(x + pw / 2 - 3.2, z, pd * 0.55, false);
+      // checkout counters flanking entrance
+      for (const s of [-1, 1])
+        pushBox(M.wood, x + s * 5.6, baseY + 0.85, z + front * (pd / 2 - 6.4), 3.4, 1.05, 1.1, 2.6),
+        CITY_WALLS.push({
+          minX: x + s * 5.6 - 1.7, maxX: x + s * 5.6 + 1.7,
+          minZ: z + front * (pd / 2 - 6.4) - 0.55, maxZ: z + front * (pd / 2 - 6.4) + 0.55,
+          minY: baseY + 0.3, maxY: baseY + 1.4,
+        });
+    }
+  }
+  // solid shell above fitted floors
+  if (h > enterH + 0.5) {
+    const upper = ctx.building(w, h - enterH, d, facadeMat, ctx.roofFlat, 30, { bare: true });
+    upper.position.set(x, baseY + enterH, z); upper.rotation.y = rot; ctx.root.add(upper);
+  }
+  // plinth
+  pushBox(M.concrete, x, topY + 0.1, z, (rot ? d : w) + 0.5, 0.65, (rot ? w : d) + 0.5, 8);
+  const [shaftWX, shaftWZ] = W2((shaftX0 + shaftX1) / 2, 0);
+  const [corrWX, corrWZ] = W2((crossX1 + w / 2) / 2, 0);
+  CITY_ENTERABLE.push({
+    x, z, doorX: x, doorZ: z + front * (pd / 2 + 2), front, floors, h, name,
+    baseY, w, d, rot, pw, pd, shaftX: shaftWX, shaftZ: shaftWZ, corrX: corrWX, corrZ: corrWZ,
+  });
+  if (CITY_ENTERABLE.length === 1) {
+    // practice targets: lobby + first corridor (world coords via local transform)
+    const T = (lx, ly, lz) => { const [wx, wz] = W2(lx, lz); CITY_TARGETS.push({ x: wx, y: baseY + ly, z: wz }); };
+    T(3.5, 1.5, -d / 2 + 2.4); T(-1.5, 1.5, d / 2 - 2.4); T(w / 2 - 2.2, 1.5, 0);
+    T(crossX1 + 6, FH + 1.5, 0); T(w / 2 - 2.2, FH + 1.5, 0); T(0, FH * 2 + 1.5, d / 4);
+  }
+}
+
 // ---------- real-asset instancing ----------
 const gltfLoader = new GLTFLoader();
 gltfLoader.setMeshoptDecoder(MeshoptDecoder);
@@ -360,7 +741,27 @@ export async function buildTarkovMap(base = './assets/') {
   const roofTiles = std({ map: ph('grey_roof_tiles_02'), normalMap: ph('grey_roof_tiles_02', 'nor_gl') });
   const planks = std({ map: acg('WeatheredPlanks'), normalMap: acg('WeatheredPlanks', 'NormalGL') });
   const tinted = (m, hex) => { const c = m.clone(); c.color = new THREE.Color(hex); return c; };
+  // interior materials (scanned sets; slight emissive so rooms read indoors)
+  const interiorMats = {
+    interior: tinted(std({ map: acg('PaintedPlaster015'), normalMap: acg('PaintedPlaster015', 'NormalGL') }), 0xcfc8b8),
+    podiumWall: tinted(plaster2, 0xb4a892),
+    floorTile: tinted(std({ map: acg('Tiles139'), normalMap: acg('Tiles139', 'NormalGL'), roughness: .6 }), 0x9a968e),
+    ceiling: tinted(std({ map: acg('OfficeCeiling006'), normalMap: acg('OfficeCeiling006', 'NormalGL') }), 0xb8b4aa),
+    wood: tinted(std({ map: acg('Wood051'), normalMap: acg('Wood051', 'NormalGL') }), 0xa88a68),
+    crate: tinted(std({ map: acg('WeatheredPlanks'), normalMap: acg('WeatheredPlanks', 'NormalGL') }), 0xb09a7c),
+    metal: tinted(std({ map: acg('Metal046B'), normalMap: acg('Metal046B', 'NormalGL'), roughness: .55, metalness: .6 }), 0x8b9094),
+    concrete: tinted(concrete, 0xa39d92),
+    roofSlab: tinted(roofFlat, 0x8f8b84),
+    fabric: tinted(std({ map: acg('Fabric083'), normalMap: acg('Fabric083', 'NormalGL') }), 0x6e7268),
+    dark: std({ color: 0x1c1e20, roughness: .4, metalness: .3 }),
+    glass: std({ color: 0x2a3a40, roughness: .12, metalness: .55, transparent: true, opacity: .55 }),
+    lightPanel: new THREE.MeshStandardMaterial({ color: 0xf2ecd8, emissive: 0xffe9bb, emissiveIntensity: 1.6, roughness: .5 }),
+    exitSign: new THREE.MeshStandardMaterial({ color: 0x0d3a24, emissive: 0x1fd873, emissiveIntensity: 1.4, roughness: .5 }),
+  };
+  interiorMats.interior.emissive = new THREE.Color(0x171512);
+  interiorMats.ceiling.emissive = new THREE.Color(0x141311);
   const place = (obj, x, z, rot = 0) => { obj.position.set(x, heightAt(x, z) - 0.4, z); obj.rotation.y = rot; root.add(obj); return obj; };
+  const inCity = (x, z) => Math.abs(x + 40) < 205 && Math.abs(z - 425) < 185; // keep scatter out of streets/interiors
 
   // placements for real components attached to buildings/zones
   const P = { shutterDoor: [], shutterWin: [], aircon: [], lamp: [], bench: [], ladder: [], fence: [], crane: [], car: [], barrier: [], rubble: [], cityTree: [], trash: [] };
@@ -458,6 +859,8 @@ export async function buildTarkovMap(base = './assets/') {
   {
     const CX = -40, CZ = 425, GY = heightAt(CX, CZ); // pad centre height (~6)
     CITY_COLLIDERS.length = 0; CITY_STREETS.length = 0;
+    CITY_WALLS.length = 0; CITY_FLOORS.length = 0; CITY_RAMPS.length = 0;
+    CITY_ENTERABLE.length = 0; CITY_TARGETS.length = 0;
     const glass = std({ color: 0x1d272d, roughness: .14, metalness: .65 });
     const paving = std({ map: acg('PavingStones138'), normalMap: acg('PavingStones138', 'NormalGL'), color: 0x847e72 });
     const cityAsphalt = std({ map: acg('Asphalt031'), normalMap: acg('Asphalt031', 'NormalGL'), color: 0x77736d, roughness: .96 });
@@ -466,6 +869,8 @@ export async function buildTarkovMap(base = './assets/') {
       [concrete, concrete, paving, concrete, concrete, concrete]);
     slab.position.set(CX, GY - 0.35, CZ); slab.receiveShadow = true; root.add(slab);
     const topY = GY + 0.25;
+    // district ground surface for walk mode
+    CITY_FLOORS.push({ minX: CX - 196, maxX: CX + 196, minZ: CZ - 176, maxZ: CZ + 176, y: topY + 0.16 });
     const avenuesX = [-132, -44, 44, 132];        // north-south avenues (local x)
     const streetsZ = [-118, -38, 42, 122];        // east-west streets (local z)
     const flat = (w, d, mat, x, z, y) => {
@@ -505,7 +910,8 @@ export async function buildTarkovMap(base = './assets/') {
       g.fillStyle = 'rgba(0,0,0,.18)';
       for (let i = 0; i < 260; i++) g.fillRect(rnd() * s2, rnd() * s2, 3 + rnd() * 26, 2 + rnd() * 7);
       g.font = 'bold 118px sans-serif'; g.textAlign = 'center'; g.fillStyle = fg;
-      g.fillText(text, s2 / 2, s2 / 2 + 44);
+      g.save(); g.translate(s2 / 2, s2 / 2); g.scale(1, 3.4); // board is ~10:1, pre-stretch glyphs
+      g.fillText(text, 0, 42); g.restore();
     });
     const SHOPS = [
       ['惠民超市', '#7a2e22', '#f0d9a8'], ['同仁药店', '#274d3d', '#e8e4d2'], ['老街面馆', '#8a5a1e', '#fff2d8'],
@@ -528,29 +934,31 @@ export async function buildTarkovMap(base = './assets/') {
       const x = CX + bx + (rnd() - .5) * 7, z = CZ + bz + (rnd() - .5) * 6;
       const rot = rnd() > .5 ? 0 : Math.PI / 2;
       const tw = rot ? d : w, td = rot ? w : d;
-      const tower = building(w, h, d, tinted(towerMats[ti % towerMats.length], towerTints[ti % towerTints.length]), roofFlat, 30);
+      const front = (bz <= 2 ? 1 : -1); // face nearest east-west street
+      const pw = tw + 11, pd = td + 9;
+      // enterable tower: hollow shell, podium shop + lobby, stair core,
+      // corridor/rooms with furniture cover (see buildEnterableTower)
+      buildEnterableTower(
+        { mats: interiorMats, building, roofFlat, root },
+        {
+          x, z, w, d, h, rot, topY, front,
+          facadeMat: tinted(towerMats[ti % towerMats.length], towerTints[ti % towerTints.length]),
+          name: SHOPS[shopIdx % SHOPS.length][0],
+        });
       // setback crown on tall towers
       if (h > 68) {
         const crown = building(w * .62, 9 + rnd() * 7, d * .62,
           tinted(towerMats[(ti + 2) % towerMats.length], towerTints[(ti + 3) % towerTints.length]), roofFlat, 30);
-        crown.position.y = h + .6; tower.add(crown);
+        crown.position.set(x, topY - .2 + h + .6, z); crown.rotation.y = rot; root.add(crown);
       }
       // rooftop water tank
       if (rnd() > .4) {
         const tank = new THREE.Mesh(new THREE.CylinderGeometry(3.1, 3.1, 4.6, 14), tinted(corrugated, 0x8e8676));
-        tank.position.set((rnd() - .5) * w * .5, h + 3, (rnd() - .5) * d * .5);
-        tank.castShadow = true; tower.add(tank);
+        tank.position.set(x + (rnd() - .5) * tw * .5, topY - .2 + h + 3, z + (rnd() - .5) * td * .5);
+        tank.castShadow = true; root.add(tank);
       }
-      tower.position.set(x, topY - .2, z); tower.rotation.y = rot; root.add(tower);
       CITY_COLLIDERS.push({ x, z, w: tw + 12, d: td + 10, h });
-      // podium shop level (wider, storefront glass + sign + awning + shutters)
-      const pw = tw + 11, pd = td + 9, ph2 = 6.8;
-      const podium = building(pw, ph2, pd, tinted(plaster2, 0xb4a892), roofFlat, 12, { bare: true });
-      podium.position.set(x, topY - .15, z); root.add(podium);
-      const front = (bz <= 2 ? 1 : -1); // face nearest east-west street
       const fz = z + front * (pd / 2);
-      const shopGlass = new THREE.Mesh(new THREE.BoxGeometry(pw * .82, 4.4, .35), glass);
-      shopGlass.position.set(x, topY + 2.5, fz + front * .1); root.add(shopGlass);
       const [sName, sBg, sFg] = SHOPS[shopIdx++ % SHOPS.length];
       const sign = new THREE.Mesh(new THREE.BoxGeometry(Math.min(pw * .78, 26), 2.5, .4),
         std({ map: signTex(sName, sBg, sFg), roughness: .85 }));
@@ -560,12 +968,10 @@ export async function buildTarkovMap(base = './assets/') {
       const awning = new THREE.Mesh(new THREE.BoxGeometry(pw * .8, .22, 3.4), tinted(corrugated, 0x9a8a72));
       awning.position.set(x, topY + 4.95, fz + front * 1.8); awning.rotation.x = front * .32;
       awning.castShadow = true; root.add(awning);
-      for (let k = 0; k < 3; k++)
+      for (const k of [0, 2]) // side shutters only; centre is the open entrance
         P.shutterDoor.push({ x: x - pw * .3 + k * pw * .3, z: fz + front * .3, y: topY, rot: front > 0 ? 0 : Math.PI, s: 1.25 });
       for (let k = 0; k < 9; k++) // AC units up the facade
         P.aircon.push({ x: x + (rnd() - .5) * tw * .85, z: z + front * (td / 2 + .4), y: topY + 9 + rnd() * (h - 13), rot: front > 0 ? 0 : Math.PI, s: 1 });
-      const sideGlass = new THREE.Mesh(new THREE.BoxGeometry(.35, 4.4, pd * .8), glass);
-      sideGlass.position.set(x + pw / 2 + .1, topY + 2.5, z); root.add(sideGlass);
       const [s2Name, s2Bg, s2Fg] = SHOPS[shopIdx++ % SHOPS.length];
       const sign2 = new THREE.Mesh(new THREE.BoxGeometry(.4, 2.5, Math.min(pd * .76, 24)),
         std({ map: signTex(s2Name, s2Bg, s2Fg), roughness: .85 }));
@@ -582,6 +988,7 @@ export async function buildTarkovMap(base = './assets/') {
       const stub = building(34, 13, 30, tinted(facadeB, 0xa29886), roofFlat, 30);
       stub.position.set(x, topY - .2, z); stub.rotation.z = .045; root.add(stub);
       CITY_COLLIDERS.push({ x, z, w: 40, d: 36, h: 13 });
+      CITY_WALLS.push({ minX: x - 17, maxX: x + 17, minZ: z - 15, maxZ: z + 15, minY: topY, maxY: topY + 13 });
       const slabTilt = new THREE.Mesh(new THREE.BoxGeometry(30, 1.1, 24), concrete);
       slabTilt.position.set(x + 9, topY + 6.5, z + 7); slabTilt.rotation.set(.5, .3, .22);
       slabTilt.castShadow = slabTilt.receiveShadow = true; root.add(slabTilt);
@@ -609,6 +1016,20 @@ export async function buildTarkovMap(base = './assets/') {
     }
   }
 
+  // street props as cover colliders (approx AABB, rotation snapped)
+  for (const c of P.car) {
+    const alongZ = Math.abs(Math.sin(c.rot)) < 0.5;
+    CITY_WALLS.push({
+      minX: c.x - (alongZ ? 1.0 : 2.3), maxX: c.x + (alongZ ? 1.0 : 2.3),
+      minZ: c.z - (alongZ ? 2.3 : 1.0), maxZ: c.z + (alongZ ? 2.3 : 1.0),
+      minY: c.y, maxY: c.y + 1.55,
+    });
+  }
+  for (const b of P.barrier) CITY_WALLS.push({
+    minX: b.x - 1.9, maxX: b.x + 1.9, minZ: b.z - 0.55, maxZ: b.z + 0.55, minY: b.y, maxY: b.y + 1.15,
+  });
+  flushBoxes(root); // merged enterable-tower interiors
+
   // chainlink perimeter runs: factory + depot + checkpoint
   for (const [cx, cz, rad, n] of [[300, -320, 150, 26], [80, 60, 140, 22], [-60, -520, 85, 16]]) {
     for (let i = 0; i < n; i++) {
@@ -631,6 +1052,7 @@ export async function buildTarkovMap(base = './assets/') {
   let ci = 0;
   for (const z of ZONES) for (let i = 0; i < 33 && ci < 200; i++) {
     const [x, zz] = inZone(z, 1.7);
+    if (inCity(x, zz)) continue;
     dummy.position.set(x, heightAt(x, zz) + 1.45 + (rnd() > .82 ? 2.9 : 0), zz);
     dummy.rotation.set(0, rnd() * Math.PI, 0); dummy.scale.setScalar(1); dummy.updateMatrix();
     conts.setMatrixAt(ci, dummy.matrix);
@@ -725,7 +1147,7 @@ export async function buildTarkovMap(base = './assets/') {
     if (rnd() > .4) { const zn = ZONES[(rnd() * ZONES.length) | 0]; [x, z] = inZone(zn, 2.5); }
     else { x = (rnd() - .5) * MAP_SIZE; z = (rnd() - .5) * MAP_SIZE; }
     const h = heightAt(x, z);
-    if (h > .5 && h < 72) grassPts.push([x, z]);
+    if (h > .5 && h < 72 && !inCity(x, z)) grassPts.push([x, z]);
   }
   add('models/nature/grass_medium_01.glb', grassPts.slice(0, 450).map(([x, z]) => ({
     x, z, rot: rnd() * Math.PI * 2, s: 1.1 + rnd() * 1.1, sy: 2.2 + rnd() * 1.8, yOff: -0.05,
@@ -746,6 +1168,7 @@ export async function buildTarkovMap(base = './assets/') {
     for (let i = 0; i < n; i++) {
       const z = ZONES[(rnd() * ZONES.length) | 0];
       const [x, zz] = inZone(z, spread);
+      if (inCity(x, zz)) continue;
       out.push({ x, z: zz, rot: rnd() * Math.PI * 2, s: sMin + rnd() * (sMax - sMin), yOff: 0.02 });
     }
     return out;
