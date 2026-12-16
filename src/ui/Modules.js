@@ -2,6 +2,8 @@
 // Showcase viewers render CC0 map packs and the operator model with plain three.js.
 import * as THREE from 'three';
 import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
+import { MeshoptDecoder } from 'three/addons/libs/meshopt_decoder.module.js';
+import { RGBELoader } from 'three/addons/loaders/RGBELoader.js';
 import { buildTarkovMap } from '../world/TarkovMap.js';
 
 export const MODULES = ['arena', 'extraction', 'sandbox', 'profile'];
@@ -88,7 +90,8 @@ export class Showcase {
     this.renderer.render(this.scene, this.camera);
   };
   async load(file, { fit = true } = {}) {
-    const gltf = await new GLTFLoader().loadAsync(file);
+    const loader = new GLTFLoader(); loader.setMeshoptDecoder(MeshoptDecoder);
+    const gltf = await loader.loadAsync(file);
     if (this.disposed) return null;
     const root = gltf.scene;
     root.traverse((o) => { if (o.isMesh) { o.castShadow = true; o.receiveShadow = true; } });
@@ -176,17 +179,29 @@ export function bindModulePage(menu, mod) {
       canvas.dataset.loading = '1';
       try {
         if (MAPS[mod][i].big) {
-          // overcast Tarkov grade for the 1400m map: grey fog, pale sun, big shadows
-          view.scene.background = new THREE.Color(0xa9b1ae);
-          view.scene.fog = new THREE.Fog(0xa9b1ae, 420, 2900);
-          view.sun.color.set(0xf2e8d4); view.sun.intensity = 2.55;
+          // photo grade for the 1400m map: Poly Haven CC0 HDRI sky + IBL, haze fog
+          view.scene.fog = new THREE.Fog(0xb4b6ae, 480, 3100);
+          view.sun.color.set(0xfff0da); view.sun.intensity = 2.3;
           view.sun.shadow.mapSize.set(4096, 4096);
           if (view.sun.shadow.map) { view.sun.shadow.map.dispose(); view.sun.shadow.map = null; }
-          view.hemi.color.set(0xaebfc6); view.hemi.groundColor.set(0x4a4438); view.hemi.intensity = 0.95;
-          view.renderer.toneMappingExposure = 1.04;
-          const m = buildTarkovMap(); view.scene.add(m); view.frame(m);
+          view.hemi.intensity = 0.32;
+          view.renderer.toneMappingExposure = 1.02;
+          const [m, hdri] = await Promise.all([
+            buildTarkovMap(),
+            new RGBELoader().loadAsync('./assets/hdri/autumn_field_puresky_2k.hdr').catch(() => null),
+          ]);
+          if (hdri) {
+            hdri.mapping = THREE.EquirectangularReflectionMapping;
+            view.scene.environment = hdri;
+            view.scene.environmentIntensity = 0.55;
+            view.scene.background = hdri;
+            view.scene.backgroundIntensity = 0.85;
+            view.scene.backgroundBlurriness = 0.22;
+          } else view.scene.background = new THREE.Color(0xa9b1ae);
+          view.scene.add(m); view.frame(m);
         }
         else {
+          view.scene.environment = null;
           view.scene.background = new THREE.Color(mod === 'sandbox' ? 0x87b5d6 : 0x141a16);
           view.scene.fog = new THREE.Fog(mod === 'sandbox' ? 0x87b5d6 : 0x141a16, 260, 2400);
           view.sun.color.set(0xfff2dd); view.sun.intensity = 3.2;

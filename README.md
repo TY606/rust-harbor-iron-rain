@@ -129,6 +129,12 @@ rig, the legacy arms still load at boot):
   Extraction big-map terrain/buildings (`textures/ph/`, Poly Haven CC0, 1K re-encoded to 512px WebP):
   forest_ground_04, grass_ground, cliff_side, pine_bark, grey_roof_tiles_02, road_damaged,
   brown_mud_leaves_01, damaged_plaster.
+- Extraction big-map real assets (Poly Haven CC0 photogrammetry, decimated + WebP via gltf-transform):
+  `models/nature/` pine_tree_01 (3 variants), tree_small_02, island_tree_02, dead_tree_trunk_02,
+  tree_stump_01, wild_rooibos_bush, fern_02, grass_medium_01/02, boulder_01, rock_moss_set_01;
+  `models/real/` modular_chainlink_fence, overhead_crane, rollershutter_door, rollershutter_window_01,
+  painted_wooden_bench, wooden_ladder_02, plastic_crate_01. Big-map sky/IBL HDRI: Poly Haven
+  "Autumn Field Pure Sky" — CC0 (`hdri/autumn_field_puresky_2k.hdr`).
 - Decal atlas (`textures/DecalAtlas`): ambientCG GraffitiSet001, Leaking012A, Leaking014A, Leaking016A, Leaking019B,
   Sign004, Sign009, Sign021, Tape001, TireTracks001, AsphaltDamage001 (CC0; cropped, alpha derived/aged), plus
   procedurally generated oil-stain, scorch, crack and stencil cells made for this project.
