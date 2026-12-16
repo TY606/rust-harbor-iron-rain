@@ -287,6 +287,50 @@ function flushBoxes(root) {
   boxLists.clear();
 }
 
+// Every fitted floor gets a different function/layout type. Types rotate by
+// floor and are offset per tower, so no two adjacent floors (and no two
+// towers' same floor) share a layout: corridor types differ in corridor
+// offset / room width / furnishing, open types are whole-floor open plans.
+const FLOOR_TYPES = [
+  { id: 'office',     zh: '办公室',   en: 'OFFICE',     css: '#3e6b8a', color: 0x3e6b8a, layout: 'corridor', roomW: 7.4, corrZ: 0,    doorFrac: .22 },
+  { id: 'dorm',       zh: '宿舍',     en: 'DORMITORY',  css: '#7a5a34', color: 0x7a5a34, layout: 'corridor', roomW: 4.8, corrZ: 1.9,  doorFrac: .5 },
+  { id: 'warehouse',  zh: '仓库',     en: 'WAREHOUSE',  css: '#8a6d2f', color: 0x8a6d2f, layout: 'open' },
+  { id: 'clinic',     zh: '诊所',     en: 'CLINIC',     css: '#3f7d6b', color: 0x3f7d6b, layout: 'corridor', roomW: 6.2, corrZ: -1.7, doorFrac: .3 },
+  { id: 'hotel',      zh: '旅店客房', en: 'HOTEL',      css: '#6b4a7d', color: 0x6b4a7d, layout: 'corridor', roomW: 8.8, corrZ: 0,    doorFrac: .18 },
+  { id: 'canteen',    zh: '食堂',     en: 'CANTEEN',    css: '#9a4a32', color: 0x9a4a32, layout: 'open' },
+  { id: 'archive',    zh: '档案室',   en: 'ARCHIVE',    css: '#5a5f8a', color: 0x5a5f8a, layout: 'open' },
+  { id: 'workshop',   zh: '车间',     en: 'WORKSHOP',   css: '#707a3a', color: 0x707a3a, layout: 'open' },
+  { id: 'apartments', zh: '住宅',     en: 'APARTMENTS', css: '#8a4a5e', color: 0x8a4a5e, layout: 'corridor', roomW: 9.6, corrZ: 2.3,  doorFrac: .42 },
+  { id: 'market',     zh: '商场',     en: 'MARKET',     css: '#2f7d8a', color: 0x2f7d8a, layout: 'open' },
+];
+const floorSignMats = new Map();
+function floorSignMat(type) {
+  if (!floorSignMats.has(type.id)) {
+    const t = canvasTex(512, (g, s2) => {
+      g.fillStyle = '#20242a'; g.fillRect(0, 0, s2, s2);
+      g.fillStyle = type.css; g.fillRect(0, 0, s2, 54); g.fillRect(0, s2 - 54, s2, 54);
+      g.textAlign = 'center'; g.fillStyle = '#f0e8d8';
+      g.font = 'bold 176px sans-serif'; g.fillText(type.zh, s2 / 2, 278);
+      g.font = 'bold 72px sans-serif'; g.fillStyle = '#c8bfa8'; g.fillText(type.en, s2 / 2, 372);
+      g.fillStyle = 'rgba(0,0,0,.16)';
+      for (let i = 0; i < 160; i++) g.fillRect(rnd() * s2, rnd() * s2, 3 + rnd() * 22, 2 + rnd() * 6);
+    });
+    t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping;
+    floorSignMats.set(type.id, new THREE.MeshStandardMaterial({
+      map: t, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: .38, roughness: .8,
+    }));
+  }
+  return floorSignMats.get(type.id);
+}
+function floorAccentMat(type) {
+  if (!type.accentMat) {
+    type.accentMat = std({ color: type.color, roughness: .85 });
+    type.accentMat.emissive = new THREE.Color(type.color);
+    type.accentMat.emissiveIntensity = .1;
+  }
+  return type.accentMat;
+}
+
 // Build one enterable tower: hollow shell with real window openings, podium
 // shop + lobby on the ground floor, switchback stair core, corridor + rooms
 // with furniture cover on every fitted floor. Upper floors above the fitted
@@ -416,14 +460,60 @@ function buildEnterableTower(ctx, o) {
         0.42, 0.42, 0.42, 1.4, false);
     // collider for the whole row
     const [wx, wz] = W2(lx, lz);
+    const lsx = alongX ? len : 0.6, lsz = alongX ? 0.6 : len;
+    const wsx2 = rot ? lsz : lsx, wsz2 = rot ? lsx : lsz;
     CITY_WALLS.push({
-      minX: wx - (rot ? 0.3 : (alongX ? len / 2 : 0.3)), maxX: wx + (rot ? 0.3 : (alongX ? len / 2 : 0.3)),
-      minZ: wz - (rot ? (alongX ? len / 2 : 0.3) : 0.3), maxZ: wz + (rot ? (alongX ? len / 2 : 0.3) : 0.3),
+      minX: wx - wsx2 / 2, maxX: wx + wsx2 / 2, minZ: wz - wsz2 / 2, maxZ: wz + wsz2 / 2,
       minY: baseY + ly, maxY: baseY + ly + 1.9,
     });
   };
   const lightPanel = (lx, lz, ly) =>
     box(M.lightPanel, lx, ly + FH - 0.09, lz, 1.7, 0.07, 0.55, 2, false);
+
+  const bed = (lx, lz, ly, alongX = true, bunk = false, blanket = null) => {
+    const sx = alongX ? 2.15 : 1.05, sz = alongX ? 1.05 : 2.15;
+    const one = (yy) => {
+      box(M.metal, lx, ly + yy, lz, sx, 0.16, sz, 2.2);
+      box(M.interior, lx, ly + yy + 0.18, lz, sx - 0.08, 0.2, sz - 0.08, 2.6, false);
+      box(blanket || M.fabric, lx + (alongX ? 0.34 : 0), ly + yy + 0.31, lz + (alongX ? 0 : 0.34),
+        alongX ? 1.3 : sx - 0.14, 0.1, alongX ? sz - 0.14 : 1.3, 2.4, false);
+      box(M.interior, lx - (alongX ? 0.82 : 0), ly + yy + 0.32, lz - (alongX ? 0 : 0.82),
+        alongX ? 0.42 : 0.72, 0.14, alongX ? 0.72 : 0.42, 2.6, false); // pillow
+    };
+    one(0.3);
+    if (bunk) {
+      for (const ex of [-1, 1]) for (const ez of [-1, 1])
+        box(M.metal, lx + ex * (sx / 2 - 0.06), ly + 0.95, lz + ez * (sz / 2 - 0.06), 0.09, 1.9, 0.09, 2);
+      one(1.55);
+    }
+  };
+  const longTable = (lx, lz, ly, len = 4.6, alongX = true) => {
+    box(M.wood, lx, ly + 0.76, lz, alongX ? len : 1.15, 0.09, alongX ? 1.15 : len, 2.4);
+    for (const e of [-1, 1])
+      box(M.metal, lx + (alongX ? e * (len / 2 - 0.4) : 0), ly + 0.37, lz + (alongX ? 0 : e * (len / 2 - 0.4)),
+        alongX ? 0.18 : 0.95, 0.74, alongX ? 0.95 : 0.18, 2.2);
+    for (const s2 of [-1, 1]) // benches
+      box(M.wood, lx + (alongX ? 0 : s2 * 1.0), ly + 0.45, lz + (alongX ? s2 * 1.0 : 0),
+        alongX ? len - 0.4 : 0.42, 0.09, alongX ? 0.42 : len - 0.4, 2.4);
+  };
+  const counter = (lx, lz, ly, len, alongX = true) => {
+    box(M.metal, lx, ly + 0.52, lz, alongX ? len : 0.95, 1.04, alongX ? 0.95 : len, 2.4);
+    box(M.wood, lx, ly + 1.08, lz, alongX ? len + 0.24 : 1.2, 0.09, alongX ? 1.2 : len + 0.24, 2.4);
+  };
+  const partition = (lx, lz, ly, len, alongX = true, hgt = 2.3, mat = null) =>
+    box(mat || M.interior, lx, ly + hgt / 2, lz, alongX ? len : 0.16, hgt, alongX ? 0.16 : len, 5);
+  const stall = (lx, lz, ly, accent) => {
+    counter(lx, lz, ly, 3.3, true);
+    for (const ex of [-1, 1]) for (const ez of [-1, 1])
+      box(M.metal, lx + ex * 1.6, ly + 1.3, lz + ez * 0.75, 0.09, 2.6, 0.09, 2);
+    box(accent, lx, ly + 2.62, lz, 3.7, 0.1, 1.9, 3, false); // canopy
+    crates(lx + 2.3, lz, ly, 3);
+  };
+  const machine = (lx, lz, ly) => {
+    box(M.metal, lx, ly + 0.75, lz, 2.3, 1.5, 1.45, 2.4);
+    box(M.dark, lx, ly + 1.72, lz, 1.7, 0.45, 1.1, 2.2);
+    box(M.dark, lx + 1.17, ly + 1.05, lz, 0.06, 0.62, 0.9, 2, false); // control panel
+  };
 
   // ---- podium: shop shell around tower base (world-axis aligned) ----
   {
@@ -459,6 +549,7 @@ function buildEnterableTower(ctx, o) {
   }
 
   // ---- tower floors ----
+  const floorTypes = [], floorCorrZ = [];
   for (let f = 0; f < floors; f++) {
     const ly = f * FH;
     const ground = f === 0;
@@ -530,41 +621,147 @@ function buildEnterableTower(ctx, o) {
       crates(shaftX0 + 2.2, 1.6, ly, 5); crates(shaftX0 + 4.6, -1.2, ly, 4); // collapsed upper floors
       box(M.concrete, shaftX0 + 3.3, ly + 1.5, 0.2, 5.6, 0.5, 3.4, 6);
     }
-    // cross-corridor + main corridor + rooms (upper floors; ground = lobby)
+    // upper floors: each floor a different layout type (ground = lobby).
+    // Type rotates by floor, offset per tower seed -> adjacent floors and
+    // neighbouring towers never repeat the same overall layout.
     if (!ground) {
-      // corridor walls z=+-1.2 from crossX1 to east wall, door gaps per room
-      const roomEdges = [];
-      let rx = crossX1;
-      while (rx < w / 2 - 5.5) { roomEdges.push(rx); rx += 6.4 + rnd() * 2.2; }
-      roomEdges.push(w / 2 - 0.35);
-      for (const side of [-1, 1]) {
-        const wz = side * 1.2;
-        for (let i = 0; i < roomEdges.length - 1; i++) {
-          const a = roomEdges[i], b = roomEdges[i + 1], doorC = a + 1.35;
-          box(M.interior, (a + doorC - 0.55) / 2, ly + FH / 2, wz, doorC - 0.55 - a, FH, 0.2, 5);
-          box(M.interior, (doorC + 0.55 + b) / 2, ly + FH / 2, wz, b - doorC - 0.55, FH, 0.2, 5);
-          box(M.interior, doorC, ly + 2.42 + (FH - 2.42) / 2, wz, 1.1, FH - 2.42, 0.2, 5);
-          // ajar door panel
-          box(M.wood, doorC - 0.5, ly + 1.18, wz + side * 0.42, 0.95, 2.36, 0.07, 2.6, false);
-          // room divider at b (except last)
-          if (i < roomEdges.length - 2)
-            box(M.interior, b, ly + FH / 2, side * (1.2 + (d / 2 - 1.2) / 2), 0.2, FH, d / 2 - 1.55, 5);
-          // furnish room
-          const cx = (a + b) / 2, cz = side * (d / 4 + 0.6);
-          const kind = rnd();
-          if (kind < 0.45) { desk(cx - 1.2, cz, ly); desk(cx + 1.4, cz + side * 1.6, ly); cabinet(b - 0.6, side * (d / 2 - 1.1), ly, false); }
-          else if (kind < 0.7) { sofa(cx, side * (d / 2 - 1.6), ly); desk(cx + 1.8, cz, ly, false); crates(a + 1.1, side * (d / 2 - 1.2), ly, 3); }
-          else { shelfRow(cx, side * (d / 2 - 1.0), ly, Math.min(5.4, b - a - 1.4)); crates(cx - 1.6, cz, ly, 4); cabinet(a + 0.7, side * 2.2, ly, false); }
-          lightPanel(cx, cz, ly);
-        }
-        // corridor pillars + occasional cover
-        for (let px = crossX1 + 4; px < w / 2 - 2; px += 8.5)
-          box(M.concrete, px, ly + FH / 2, side * 1.45, 0.55, FH, 0.55, 5);
-      }
-      if (rnd() > 0.35) crates(crossX1 + 3 + rnd() * (w / 2 - crossX1 - 6), rnd() > .5 ? 0.75 : -0.75, ly, 2);
-      for (let px = crossX1 + 3; px < w / 2 - 2; px += 7) lightPanel(px, 0, ly);
+      const type = FLOOR_TYPES[(((o.seed ?? 1) - 1) + (f - 1)) % FLOOR_TYPES.length];
+      floorTypes.push(type.zh);
+      floorCorrZ.push(type.layout === 'corridor' ? type.corrZ : 0);
+      const accent = floorAccentMat(type);
+      const x0 = crossX1, x1 = w / 2 - 0.35, zHalf = d / 2 - 0.35;
+      // floor-function sign on the stair-core wall, facing the cross-corridor
+      const sign = new THREE.Mesh(new THREE.PlaneGeometry(2.6, 1.15), floorSignMat(type));
+      const [signX, signZ] = W2(shaftX1 + 0.16, 0.55);
+      sign.position.set(signX, baseY + ly + 2.05, signZ);
+      sign.rotation.y = rot ? Math.PI : Math.PI / 2;
+      ctx.root.add(sign);
+      box(accent, shaftX1 + 0.14, ly + 1.42, 0.55, 0.06, 0.18, 2.8, 2, false);
       lightPanel(shaftX1 + 1.3, doorZ, ly);
+
+      if (type.layout === 'corridor') {
+        const corrZ = type.corrZ;
+        const roomEdges = [];
+        let rx = x0;
+        while (rx < x1 - type.roomW * 0.72) { roomEdges.push(rx); rx += type.roomW + rnd() * 1.4; }
+        roomEdges.push(x1);
+        for (const side of [-1, 1]) {
+          const wallZ = corrZ + side * 1.2;
+          const roomFar = side * zHalf;
+          const depth = Math.abs(roomFar - wallZ);
+          const roomCz = (wallZ + roomFar) / 2;
+          const nearZ = wallZ + side * 2.3, farZ = roomFar - side * 1.9;
+          // accent stripe along the corridor wall
+          box(accent, (x0 + x1) / 2, ly + 2.62, wallZ - side * 0.13, x1 - x0, 0.16, 0.05, 2, false);
+          for (let i2 = 0; i2 < roomEdges.length - 1; i2++) {
+            const a = roomEdges[i2], b = roomEdges[i2 + 1], cx = (a + b) / 2;
+            const doorC = Math.min(b - 0.9, Math.max(a + 0.9, a + (b - a) * type.doorFrac));
+            box(M.interior, (a + doorC - 0.55) / 2, ly + FH / 2, wallZ, doorC - 0.55 - a, FH, 0.2, 5);
+            box(M.interior, (doorC + 0.55 + b) / 2, ly + FH / 2, wallZ, b - doorC - 0.55, FH, 0.2, 5);
+            box(M.interior, doorC, ly + 2.42 + (FH - 2.42) / 2, wallZ, 1.1, FH - 2.42, 0.2, 5);
+            box(M.wood, doorC - 0.5, ly + 1.18, wallZ + side * 0.42, 0.95, 2.36, 0.07, 2.6, false); // ajar door
+            if (i2 < roomEdges.length - 2)
+              box(M.interior, b, ly + FH / 2, roomCz, 0.2, FH, depth, 5); // room divider
+            // ---- furnish by floor type: whole-room layout differs per type ----
+            if (type.id === 'office') {
+              desk(cx - 1.7, nearZ, ly); desk(cx + 1.7, nearZ, ly);
+              desk(cx - 1.7, roomCz, ly); desk(cx + 1.7, roomCz, ly);
+              desk(cx - 1.7, farZ, ly); desk(cx + 1.7, farZ, ly);
+              cabinet(b - 0.65, roomCz, ly, false); cabinet(a + 0.65, roomCz, ly, false);
+              shelfRow(cx, roomFar - side * 0.85, ly, Math.min(5.6, b - a - 1.8));
+              if (rnd() > 0.45) sofa(cx, (nearZ + roomCz) / 2, ly);
+              partition(cx, (roomCz + farZ) / 2, ly, Math.min(5.2, b - a - 1.6), true, 1.55, M.glass);
+            } else if (type.id === 'dorm') {
+              for (const bx of [a + 1.15, cx, b - 1.15]) bed(bx, roomFar - side * 1.3, ly, false, true);
+              bed(a + 1.15, roomCz, ly, false, true); bed(b - 1.15, roomCz, ly, false, true);
+              cabinet(cx - 0.8, nearZ, ly); cabinet(cx + 0.8, nearZ, ly);
+              desk(cx, (nearZ + roomCz) / 2, ly);
+            } else if (type.id === 'clinic') {
+              for (const bx of [a + 1.5, cx, b - 1.5]) bed(bx, roomFar - side * 1.35, ly, false, false, accent);
+              for (const px of [(a + cx) / 2, (cx + b) / 2])
+                partition(px, roomFar - side * 1.9, ly, 3.4, false, 2.05, M.fabric); // curtains
+              counter(cx, nearZ, ly, Math.min(4.2, b - a - 1.6), true);
+              cabinet(a + 0.65, roomCz, ly, false); desk(b - 1.4, roomCz, ly, false);
+            } else if (type.id === 'hotel') {
+              bed(cx - 2.1, roomFar - side * 1.5, ly, false, false, accent);
+              bed(cx + 0.4, roomFar - side * 1.5, ly, false, false, accent);
+              sofa(cx - 1.2, nearZ, ly); desk(cx + 2.2, nearZ, ly);
+              cabinet(b - 0.65, roomCz, ly, false); cabinet(b - 0.65, farZ, ly, false);
+              // en-suite block in the far corner
+              partition(b - 2.6, (roomCz + roomFar) / 2, ly, depth * 0.48, false, FH - 0.05);
+              partition(b - 1.3, roomCz + side * depth * 0.02, ly, 2.6, true, FH - 0.05);
+              longTable(cx + 1.6, roomCz, ly, 3.2, true);
+            } else { // apartments: living room + bedroom split inside each unit
+              partition(cx, (wallZ + side * 2.6 + roomFar) / 2, ly, depth - 2.6, false, FH - 0.05);
+              sofa((a + cx) / 2, roomCz, ly);
+              counter((a + cx) / 2, nearZ, ly, Math.min(4.4, cx - a - 1.2), true); // kitchen
+              desk(a + 1.5, farZ, ly, false);
+              bed((cx + b) / 2 - 0.6, roomFar - side * 1.4, ly, false, false, accent);
+              cabinet(b - 0.65, roomCz, ly, false);
+              crates((cx + b) / 2 + 1.4, nearZ, ly, 2);
+            }
+            lightPanel(cx, roomCz, ly);
+          }
+          // corridor pillars (offset per side) as combat cover
+          for (let px = x0 + 4 + (side > 0 ? 2.2 : 0); px < x1 - 1.5; px += 8.5)
+            box(M.concrete, px, ly + FH / 2, corrZ + side * 0.92, 0.45, FH, 0.45, 5);
+        }
+        if (rnd() > 0.3) // single cover crate hugging the wall, corridor stays passable
+          box(M.crate, x0 + 3 + rnd() * Math.max(2, x1 - x0 - 6), ly + 0.42, corrZ + (rnd() > .5 ? 0.8 : -0.8), 0.8, 0.85, 0.8, 1.6);
+        for (let px = x0 + 3; px < x1 - 1; px += 7) lightPanel(px, corrZ, ly);
+      } else {
+        // ---- open-plan floors: no corridor, whole-floor layout per type ----
+        box(accent, x1 - 0.08, ly + 2.62, 0, 0.05, 0.16, d - 1.2, 2, false);
+        for (let px = x0 + 5; px < x1 - 2; px += 9)
+          for (const pz of [-zHalf / 2, zHalf / 2])
+            box(M.concrete, px, ly + FH / 2, pz, 0.6, FH, 0.6, 5); // columns
+        for (let px = x0 + 3; px < x1 - 1; px += 7)
+          for (const pz of [-zHalf / 2, 0, zHalf / 2]) lightPanel(px, pz, ly);
+        if (type.id === 'warehouse') {
+          for (const rz of [-11, -7.2, -3.6, 3.6, 7.2, 11]) {
+            if (Math.abs(rz) > zHalf - 1.7) continue;
+            for (let sx = x0 + 4.6; sx < x1 - 3.4; sx += 8.6)
+              shelfRow(sx, rz, ly, 6.8, true);
+          }
+          for (let i2 = 0; i2 < 7; i2++)
+            crates(x0 + 3 + rnd() * (x1 - x0 - 6), (rnd() > .5 ? 1 : -1) * (5.4 + rnd() * 4), ly, 4);
+          counter(x1 - 2.0, 0, ly, 4.6, false); // dispatch desk at the east end
+        } else if (type.id === 'archive') {
+          for (let px = x0 + 3.4; px < x1 - 6.5; px += 3.5)
+            for (const side of [-1, 1])
+              shelfRow(px, side * (zHalf / 2 + 0.9), ly, zHalf - 3.6, false);
+          for (const rz of [-4.4, 0, 4.4]) desk(x1 - 3.4, rz, ly, false); // reading desks
+          cabinet(x0 + 1.0, -zHalf + 1.0, ly); cabinet(x0 + 1.0, zHalf - 1.0, ly);
+        } else if (type.id === 'canteen') {
+          for (const rz of [-10.2, -6.8, -3.4, 3.4, 6.8, 10.2]) {
+            if (Math.abs(rz) > zHalf - 1.8) continue;
+            for (let tx = x0 + 4.2; tx < x1 - 8; tx += 6.4) longTable(tx, rz, ly, 4.8, true);
+          }
+          counter(x1 - 5.2, 0, ly, d * 0.52, false); // serving counter
+          for (const side of [-1, 1])
+            partition(x1 - 3.4, side * (zHalf / 2 + 1.6), ly, zHalf - 3.2, false, FH - 0.05); // kitchen wall, centre gap
+          shelfRow(x1 - 1.6, -zHalf / 2, ly, zHalf - 3, false);
+          shelfRow(x1 - 1.6, zHalf / 2, ly, zHalf - 3, false);
+          crates(x0 + 2.2, -zHalf + 1.6, ly, 3); crates(x0 + 2.2, zHalf - 1.6, ly, 3);
+        } else if (type.id === 'workshop') {
+          for (let mx = x0 + 4.5; mx < x1 - 3; mx += 7.6)
+            for (const rz of [-zHalf + 2.6, zHalf - 2.6]) { machine(mx, rz, ly); desk(mx + 2.6, rz, ly); }
+          for (let mx = x0 + 6; mx < x1 - 4; mx += 8.8)
+            for (const rz of [-4.6, 4.6]) { longTable(mx, rz, ly, 5.2, true); crates(mx + 3.4, rz, ly, 3); }
+          partition(x0 + 2.0, -zHalf / 2, ly, zHalf - 2.5, false, 2.2); // tool cage
+          cabinet(x1 - 0.8, -zHalf + 1.2, ly, false); cabinet(x1 - 0.8, zHalf - 1.2, ly, false);
+        } else { // market: stall grid with canopies
+          for (const rz of [-9.2, -4.4, 4.4, 9.2]) {
+            if (Math.abs(rz) > zHalf - 2.0) continue;
+            for (let sx = x0 + 4.0; sx < x1 - 3; sx += 6.2) stall(sx, rz, ly, accent);
+          }
+          shelfRow((x0 + x1) / 2, -zHalf + 1.1, ly, Math.min(16, x1 - x0 - 4), true);
+          shelfRow((x0 + x1) / 2, zHalf - 1.1, ly, Math.min(16, x1 - x0 - 4), true);
+          counter(x1 - 2.0, 0, ly, 5.2, false); // checkout
+        }
+      }
     } else {
+      floorTypes.push('大堂/商店'); floorCorrZ.push(0);
       // ground lobby inside tower footprint + shop floor in podium ring
       for (const px of [-6, 0, 6]) for (const pz of [-d / 4, d / 4])
         if (px > shaftX1) box(M.concrete, px, ly + FH / 2, pz, 0.7, FH, 0.7, 5);
@@ -625,12 +822,13 @@ function buildEnterableTower(ctx, o) {
   CITY_ENTERABLE.push({
     x, z, doorX: x, doorZ: z + front * (pd / 2 + 2), front, floors, h, name,
     baseY, w, d, rot, pw, pd, shaftX: shaftWX, shaftZ: shaftWZ, corrX: corrWX, corrZ: corrWZ,
+    floorTypes, floorCorrZ, fh: FH,
   });
   if (CITY_ENTERABLE.length === 1) {
     // practice targets: lobby + first corridor (world coords via local transform)
     const T = (lx, ly, lz) => { const [wx, wz] = W2(lx, lz); CITY_TARGETS.push({ x: wx, y: baseY + ly, z: wz }); };
     T(3.5, 1.5, -d / 2 + 2.4); T(-1.5, 1.5, d / 2 - 2.4); T(w / 2 - 2.2, 1.5, 0);
-    T(crossX1 + 6, FH + 1.5, 0); T(w / 2 - 2.2, FH + 1.5, 0); T(0, FH * 2 + 1.5, d / 4);
+    T(crossX1 + 6, FH + 1.5, 0); T(w / 2 - 2.2, FH + 1.5, 0); T(crossX1 + 8, FH * 2 + 1.5, 1.9);
   }
 }
 
@@ -941,7 +1139,7 @@ export async function buildTarkovMap(base = './assets/') {
       buildEnterableTower(
         { mats: interiorMats, building, roofFlat, root },
         {
-          x, z, w, d, h, rot, topY, front,
+          x, z, w, d, h, rot, topY, front, seed: ti,
           facadeMat: tinted(towerMats[ti % towerMats.length], towerTints[ti % towerTints.length]),
           name: SHOPS[shopIdx % SHOPS.length][0],
         });

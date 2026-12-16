@@ -105,7 +105,7 @@ export class Showcase {
       wk.pos.set(t.doorX, 0, t.doorZ + t.front * 4);
       wk.pos.y = this._groundY(wk.pos.x, wk.pos.z, 60);
       wk.yaw = t.front > 0 ? 0 : Math.PI; wk.vy = 0;
-      this._hud(`${t.name} · ${t.floors}层可进入`);
+      this._hud(`${t.name} · ${t.floors}层可进入 · ${(t.floorTypes || []).map((n, i2) => `${i2 + 1}F${n}`).join(' ')}`);
     }
   }
   _hud(extra = '') {
